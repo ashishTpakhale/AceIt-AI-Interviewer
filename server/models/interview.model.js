@@ -1,8 +1,19 @@
 import mongoose from "mongoose";
+import { objectives, profileLimits } from "../services/interviewPlan.js";
+
+const projectSchema = new mongoose.Schema({
+  name: { type: String, required: true, trim: true, maxlength: profileLimits.projectName },
+  techStack: {
+    type: [{ type: String, required: true, trim: true, maxlength: profileLimits.technology }],
+    validate: (items) => items.length <= profileLimits.techStack,
+  },
+  contribution: { type: String, trim: true, maxlength: profileLimits.contribution, default: "" },
+}, { _id: false });
 
 const questionsSchema = new mongoose.Schema({
      question: String,
   difficulty: String,
+  objective: { type: String, enum: objectives },
   timeLimit: Number,
   answer: String,
   feedback: String,
@@ -38,6 +49,14 @@ const interviewSchema = new mongoose.Schema({
     },
     resumeText:{
      type:String
+    },
+    projects: {
+      type: [projectSchema],
+      validate: (items) => items.length <= profileLimits.projects,
+    },
+    skills: {
+      type: [{ type: String, required: true, trim: true, maxlength: profileLimits.skill }],
+      validate: (items) => items.length <= profileLimits.skills,
     },
     requestId: String,
     generationState: { type: String, enum: ["pending", "ready"] },

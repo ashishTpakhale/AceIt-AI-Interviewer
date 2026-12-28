@@ -238,8 +238,12 @@ function Step1SetUp({ onStart }) {
                                             Projects:</p>
 
                                         <ul className='list-disc list-inside text-gray-600 space-y-1'>
-                                            {projects.map((p, i) => (
-                                                <li key={i}>{p}</li>
+                                            {projects.map((project, index) => (
+                                                <li key={index}>
+                                                    {typeof project === "string" ? project : project.name}
+                                                    {project.techStack?.length > 0 && <span className='text-sm'> · {project.techStack.join(", ")}</span>}
+                                                    {project.contribution && <p className='ml-4 text-sm'>{project.contribution}</p>}
+                                                </li>
                                             ))}
                                         </ul>
                                     </div>

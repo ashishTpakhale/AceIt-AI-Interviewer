@@ -67,7 +67,10 @@ function Step2Interview({ interviewData, freshStart, onFinish }) {
     let cancelled = false
     const initialize = setTimeout(async () => {
       if (interviewData.question || interviewData.index >= interviewData.questionCount) return
-      if (freshStart) await speak(userName ? "Hi " + userName + ". I'll ask you a few questions. Let's begin." : "Let's begin.")
+      if (freshStart) {
+        const greeting = userName ? `Hi ${userName}. ` : ""
+        await speak(`${greeting}I'll ask you ${interviewData.questionCount} questions. Let's begin.`)
+      }
       if (!cancelled) void openQuestion(interviewData.index)
     }, 0)
     return () => {

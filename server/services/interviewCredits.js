@@ -30,7 +30,7 @@ export async function commitInterview(interview, lease, questions) {
   });
 }
 
-export async function startInterview({ userId, requestId, role, experience, mode, generate }) {
+export async function startInterview({ userId, requestId, role, experience, mode, projects = [], skills = [], generate }) {
   const identity = { userId, requestId };
   let interview = await Interview.findOne(identity);
   if (!interview) {
@@ -43,7 +43,7 @@ export async function startInterview({ userId, requestId, role, experience, mode
         interview = await Interview.findOneAndUpdate(
           identity,
           { $setOnInsert: {
-            role, experience, mode, generationState: "pending",
+            role, experience, mode, projects, skills, generationState: "pending",
             generationExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
           } },
           { upsert: true, returnDocument: "after", runValidators: true },
@@ -74,7 +74,7 @@ export async function startInterview({ userId, requestId, role, experience, mode
   );
   if (!claimed) throw new HttpError(409, "This interview is being prepared. Retry in a moment.");
   try {
-    return await commitInterview(claimed, lease, await generate());
+    return await commitInterview(claimed, lease, await generate(claimed));
   } finally {
     await Interview.updateOne({ _id: claimed._id, generationLease: lease }, { $unset: { generationLease: "" } });
   }

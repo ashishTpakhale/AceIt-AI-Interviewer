@@ -3,6 +3,7 @@ import { once } from "node:events";
 import assert from "node:assert/strict";
 import { describe, before, after, test } from "node:test";
 import mongoose from "mongoose";
+import axios from "axios";
 import Interview from "../models/interview.model.js";
 import Payment from "../models/payment.model.js";
 import User from "../models/user.model.js";
@@ -14,7 +15,10 @@ import { paymentHandlers } from "../controllers/payment.controller.js";
 import { startInterview } from "../services/interviewCredits.js";
 import { beginQuestion, completeInterview, recordAnswer } from "../services/interviewProgress.js";
 import { interviewHistory } from "../services/interviewHistory.js";
+import { generateInterviewQuestions } from "../services/interviewAi.js";
+import { introductionQuestion } from "../services/interviewPlan.js";
 import { fulfillPayment, plans, provisionOrder, reserveOrder } from "../services/payments.js";
+import fallback from "./fixtures/adaptiveQuestions.json" with { type: "json" };
 
 const uri = process.env.TEST_MONGODB_URL;
 const database = "aceit_test_" + randomUUID().replaceAll("-", "");
@@ -244,6 +248,186 @@ describe("isolated replica set", { skip: !uri && "Set TEST_MONGODB_URL to a disp
     assert.equal(report.finalScore, 0);
     assert.equal(report.questionWiseScore[0].question, questions[0].question);
     assert.equal(report.questionWiseScore[0].answer, undefined);
+  });
+
+  test("creates and completes a ten-question HTTP interview with atomic, recoverable follow-ups", async (t) => {
+    const [owner, other] = await Promise.all([newUser(), newUser()]);
+    const projects = [{ name: "Inventory service", techStack: ["PostgreSQL"], contribution: "Tuned inventory queries." }];
+    const setup = { role: "Developer", experience: "2 years", mode: "Technical", projects, skills: ["SQL"] };
+    const introduction = "I tuned PostgreSQL indexes for inventory lookups.";
+    const followUp = "What changed in the inventory lookups after you tuned the PostgreSQL indexes?";
+    const grade = { confidence: 8, communication: 7, correctness: 9, feedback: "Clear example." };
+    const adapter = axios.defaults.adapter;
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let calls = 0;
+    let introductionCalls = 0;
+    const env = Object.fromEntries(["SARVAM_API_KEY", "OPENROUTER_API_KEY", "JWT_SECRET"].map((name) => [name, process.env[name]]));
+    t.after(() => {
+      axios.defaults.adapter = adapter;
+      for (const [name, value] of Object.entries(env)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    });
+    process.env.SARVAM_API_KEY = "";
+    process.env.OPENROUTER_API_KEY = "mock-adaptive-interview-provider";
+    process.env.JWT_SECRET = "test-only-local-adaptive-session-signing";
+
+    axios.defaults.adapter = async (config) => {
+      calls++;
+      const { messages } = JSON.parse(config.data);
+      const prompt = JSON.parse(messages[1].content);
+      let result = grade;
+      if (prompt.slots) {
+        assert.equal(prompt.slots.length, 9);
+        assert.deepEqual(prompt.candidate.projects, projects);
+        result = { questions: fallback };
+      } else if (prompt.question === introductionQuestion) {
+        assert.equal(prompt.answer, introduction);
+        if (++introductionCalls === 1) throw new Error("Transient AI error");
+        entered.resolve();
+        await release.promise;
+        result = JSON.stringify(grade) + "\n" + JSON.stringify({
+          nextQuestion: followUp, nextQuestionEvidence: "PostgreSQL indexes",
+        });
+      } else if (prompt.question === followUp) {
+        assert.equal(prompt.interview.introduction, introduction);
+        result = { ...grade, nextQuestion: fallback[1].toUpperCase(), nextQuestionEvidence: "Inventory service" };
+      } else if (prompt.question === fallback[1]) {
+        assert.match(messages[0].content, /complete grade JSON object on the first line/);
+        result = JSON.stringify(grade) + '\n{"nextQuestion":"What changed';
+      } else {
+        assert.equal(prompt.question, fallback.at(-1));
+        assert.doesNotMatch(messages[0].content, /nextQuestion/);
+        assert.equal(prompt.interview, undefined);
+      }
+      const content = typeof result === "string" ? result : JSON.stringify(result);
+      return { status: 200, data: { choices: [{ message: { content } }] } };
+    };
+
+    const tokenFor = async ({ _id }) => {
+      const { id, token, expiresAt } = createSessionToken(_id);
+      await Session.create({ _id: id, userId: _id, expiresAt });
+      return "token=" + token;
+    };
+    const [cookie, otherCookie] = await Promise.all([tokenFor(owner), tokenFor(other)]);
+    const origin = "https://example.test";
+    const server = createApp({ origin }, () => true).listen(0, "127.0.0.1");
+    t.after(() => server.close());
+    await once(server, "listening");
+    const requestId = randomUUID();
+    const request = (path, body, userCookie = cookie) => fetch(`http://127.0.0.1:${server.address().port}/api/interview/${path}`, {
+      method: body ? "POST" : "GET", body: body ? JSON.stringify(body) : undefined,
+      headers: { Cookie: userCookie, Origin: origin, "Content-Type": "application/json", "Idempotency-Key": requestId },
+    });
+    const invalid = await request("generate-questions", { ...setup, projects: [{ ...projects[0], contribution: "x".repeat(201) }] });
+    assert.equal(invalid.status, 400);
+    assert.equal(calls, 0);
+    const created = await request("generate-questions", setup);
+    assert.equal(created.status, 200);
+    const { interviewId } = await created.json();
+    const before = await Interview.findById(interviewId).lean();
+    assert.deepEqual(before.projects, projects);
+    assert.deepEqual(before.skills, setup.skills);
+    assert.equal(before.questions.length, 10);
+    assert.equal((await (await request("generate-questions", setup)).json()).interviewId, interviewId);
+    assert.equal((await User.findById(owner._id)).credits, 50);
+    assert.equal((await request("question/start", { interviewId, questionIndex: 0 }, otherCookie)).status, 404);
+
+    const begin = (questionIndex) => request("question/start", { interviewId, questionIndex });
+    const submit = (questionIndex, answer) => request("submit-answer", { interviewId, questionIndex, answer });
+    const first = await (await begin(0)).json();
+    assert.equal(first.question.question, introductionQuestion);
+    assert.equal(first.questionCount, 10);
+    assert.equal((await submit(0, introduction)).status, 502);
+    const interrupted = await (await request(`session/${interviewId}`)).json();
+    assert.equal(interrupted.question.awaitingFeedback, true);
+    const pending = submit(0, "Replacement text");
+    try {
+      await Promise.race([entered.promise, pending.then((response) => assert.fail(`Unexpected HTTP ${response.status}`))]);
+      assert.equal((await submit(0, introduction)).status, 409);
+      assert.equal((await begin(1)).status, 409);
+    } finally {
+      release.resolve();
+    }
+    assert.equal((await pending).status, 200);
+    assert.equal((await submit(0, "Repeated text")).status, 200);
+    const after = await Interview.findById(interviewId).lean();
+    assert.equal(after.questions[0].score, 8);
+    assert.equal(after.questions[0].nextQuestion, undefined);
+    assert.deepEqual(after.questions[1], { ...before.questions[1], question: followUp });
+
+    assert.equal((await (await begin(1)).json()).question.question, followUp);
+    assert.equal((await (await request(`session/${interviewId}`)).json()).question.question, followUp);
+    assert.equal((await submit(1, "I measured inventory lookups with an execution plan.")).status, 200);
+    assert.equal((await (await begin(2)).json()).question.question, fallback[1]);
+    const third = await submit(2, "The service kept warehouse counts in sync.");
+    assert.equal(third.status, 200);
+    assert.equal((await third.json()).feedback, grade.feedback);
+    for (let index = 3; index < 9; index++) {
+      const next = await begin(index);
+      assert.equal(next.status, 200);
+      if (index === 3) assert.equal((await next.json()).question.question, fallback[2]);
+      if (index === 3) await Interview.updateOne({ _id: interviewId }, { $set: { "questions.3.startedAt": new Date(0) } });
+      const skipped = await submit(index, index === 3 ? "Too late" : "");
+      assert.equal(skipped.status, 200);
+      const { feedback } = await skipped.json();
+      assert.match(feedback, index === 3 ? /Time limit exceeded/ : /did not submit/);
+    }
+    const last = await (await begin(9)).json();
+    assert.equal(last.question.timeLimit, 120);
+    assert.equal((await submit(9, "I would isolate the repeated updates and verify stock.")).status, 200);
+    assert.equal((await (await request(`session/${interviewId}`)).json()).index, 10);
+    const report = await (await request("finish", { interviewId })).json();
+    assert.equal(report.finalScore, 3.2);
+    assert.equal(report.questionWiseScore.length, 10);
+    assert.equal(report.questionWiseScore[1].question, followUp);
+    assert.equal(calls, 6);
+  });
+
+  test("keeps a next question that started or received an answer while the grade was being evaluated", async () => {
+    const user = await newUser();
+    const profile = { userId: user._id, role: "Developer", experience: "2 years", mode: "Technical" };
+    const planned = await generateInterviewQuestions(profile, async () => JSON.stringify({ questions: fallback }));
+    for (const field of ["startedAt", "receivedAt", "submittedAt"]) {
+      const { id } = await Interview.create({ ...profile, questions: planned });
+      await beginQuestion(id, user._id, 0);
+      await recordAnswer({ interviewId: id, userId: user._id, questionIndex: 0, answer: "I implemented a retry policy." },
+        async () => {
+          await Interview.updateOne({ _id: id }, { $set: { [`questions.1.${field}`]: new Date() } });
+          return {
+            confidence: 8, communication: 8, correctness: 8, score: 8, feedback: "Clear example.",
+            nextQuestion: "What measurements did you use to evaluate the retry policy?", nextQuestionEvidence: "retry policy",
+          };
+        });
+      const saved = await Interview.findById(id);
+      assert.equal(saved.questions[0].score, 8);
+      assert.equal(saved.questions[1].question, fallback[0]);
+      assert.ok(saved.questions[1][field]);
+    }
+  });
+
+  test("resumes and completes an existing five-question interview without replacing its questions", async () => {
+    const user = await newUser();
+    const { id } = await Interview.create({ userId: user._id, role: "Developer", experience: "2 years", mode: "HR", questions });
+    for (let index = 0; index < questions.length; index++) {
+      const progress = await beginQuestion(id, user._id, index);
+      assert.equal(progress.questionCount, 5);
+      assert.equal(progress.question.question, questions[index].question);
+      assert.equal(progress.question.timeLimit, 60);
+      await recordAnswer({ interviewId: id, userId: user._id, questionIndex: index, answer: "I led a retrospective." },
+        async (_question, _answer, context) => {
+          assert.equal(context, null);
+          return {
+            confidence: 8, communication: 8, correctness: 8, score: 8, feedback: "Clear example.",
+            nextQuestion: "What did the retrospective uncover?", nextQuestionEvidence: "retrospective",
+          };
+        });
+    }
+    const completed = await completeInterview(id, user._id);
+    assert.equal(completed.finalScore, 8);
+    assert.deepEqual(completed.questionWiseScore.map(({ question }) => question), questions.map(({ question }) => question));
   });
 
   test("history keeps stable pages for tied timestamps and excludes pending and other users' interviews", async () => {

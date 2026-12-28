@@ -1,0 +1,11 @@
+[
+  "Which example from your recent work best illustrates how you approach a difficult backend problem?",
+  "Can you explain the purpose of the inventory service and how its components work together?",
+  "What part of the inventory service did you own, and how did your contribution affect the result?",
+  "What constraints shaped a design decision on the inventory service, and how did you handle them?",
+  "How does a PostgreSQL index affect query execution and write performance?",
+  "How did you structure the transaction to keep inventory updates consistent?",
+  "How would you choose between locking records and retrying operations during periods of contention?",
+  "What evidence would help you diagnose intermittent delays in the inventory service?",
+  "If the inventory service received duplicate updates during an outage, how would you restore a reliable stock count?"
+]
