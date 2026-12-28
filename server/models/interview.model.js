@@ -35,6 +35,9 @@ const interviewSchema = new mongoose.Schema({
     resumeText:{
      type:String
     },
+    requestId: String,
+    generationState: { type: String, enum: ["pending", "ready"] },
+    generationLease: Date,
     questions:[questionsSchema],
 
     finalScore: { type: Number, default: 0 },
@@ -45,6 +48,10 @@ const interviewSchema = new mongoose.Schema({
       default: "Incompleted",
     }
 },{timestamps:true})
+
+interviewSchema.index({ userId: 1, requestId: 1 }, {
+    unique: true, partialFilterExpression: { requestId: { $type: "string" } },
+});
 
 const Interview = mongoose.model("Interview" , interviewSchema)
 

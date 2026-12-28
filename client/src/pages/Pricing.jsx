@@ -1,18 +1,24 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { FaArrowLeft, FaCheckCircle } from 'react-icons/fa'
 import { useNavigate } from 'react-router-dom'
 import { motion } from "motion/react";
 import axios from 'axios';
 import { ServerUrl } from '../App';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import { setUserData } from '../redux/userSlice';
 function Pricing() {
   const navigate = useNavigate()
   const [selectedPlan, setSelectedPlan] = useState("free");
   const [loadingPlan, setLoadingPlan] = useState(null);
   const dispatch = useDispatch()
+  const user = useSelector((state) => state.user.userData)
+  const [catalog, setCatalog] = useState([])
+  const [message, setMessage] = useState("")
+  const [pending, setPending] = useState(null)
+  const checkoutOpen = useRef(false)
+  const requestKey = user ? "aceit-checkout:" + user._id : null
 
-  const plans = [
+  const planDetails = [
     {
       id: "free",
       name: "Free",
@@ -58,50 +64,98 @@ function Pricing() {
 
 
 
+  useEffect(() => {
+    const controller = new AbortController()
+    axios.get(ServerUrl + "/api/payment/plans", { signal: controller.signal })
+      .then(({ data }) => setCatalog(data))
+      .catch((error) => {
+        if (!axios.isCancel(error)) setMessage("Pricing is temporarily unavailable.")
+      })
+    return () => controller.abort()
+  }, [])
+
+  useEffect(() => {
+    if (!requestKey) return
+    const controller = new AbortController()
+    axios.get(ServerUrl + "/api/payment/pending", { withCredentials: true, signal: controller.signal })
+      .then(({ data }) => {
+        setPending(data.order)
+        if (data.order) setSelectedPlan(data.order.planId)
+      })
+      .catch((error) => {
+        if (!axios.isCancel(error)) setMessage("Could not check your pending checkout.")
+      })
+    return () => controller.abort()
+  }, [requestKey])
+
+  const plans = planDetails.map((plan) => {
+    const current = catalog.find(({ id }) => id === plan.id)
+    return current ? { ...plan, price: "₹" + current.amount / 100, credits: current.credits } : plan
+  })
+
   const handlePayment = async (plan) => {
+    if (!requestKey) {
+      navigate("/auth")
+      return
+    }
+    if (checkoutOpen.current || !catalog.some(({ id }) => id === plan.id)) return
+    checkoutOpen.current = true
+    setLoadingPlan(plan.id)
+    setMessage("")
+    const unlock = () => {
+      checkoutOpen.current = false
+      setLoadingPlan(null)
+    }
+    const complete = (updatedUser) => {
+      sessionStorage.removeItem(requestKey)
+      dispatch(setUserData(updatedUser))
+      navigate("/")
+    }
     try {
-      setLoadingPlan(plan.id)
-
-      const amount =  
-      plan.id === "basic" ? 100 :
-      plan.id === "pro" ? 500 : 0;
-
-      const result = await axios.post(ServerUrl + "/api/payment/order" , {
-        planId: plan.id,
-        amount: amount,
-        credits: plan.credits,
-      },{withCredentials:true})
-      
-
-      const options = {
-      key: import.meta.env.VITE_RAZORPAY_KEY_ID,
-      amount: result.data.amount,
-      currency: "INR",
-      name: "AceIt",
-      description: `${plan.name} - ${plan.credits} Credits`,
-      order_id: result.data.id,
-
-      handler:async function (response) {
-        const verifypay = await axios.post(ServerUrl + "/api/payment/verify" ,response , {withCredentials:true})
-        dispatch(setUserData(verifypay.data.user))
-
-          alert("Payment Successful 🎉 Credits Added!");
-          navigate("/")
-
-      },
-      theme:{
-        color: "#10b981",
-      },
-
+      // Look up the durable order before creating a new checkout, including after refresh.
+      const { data: recovery } = await axios.get(ServerUrl + "/api/payment/pending", { withCredentials: true })
+      const saved = recovery.order || JSON.parse(sessionStorage.getItem(requestKey) || "null")
+      const request = saved || { planId: plan.id, requestId: crypto.randomUUID() }
+      setSelectedPlan(request.planId)
+      sessionStorage.setItem(requestKey, JSON.stringify({ planId: request.planId, requestId: request.requestId }))
+      const { data: order } = await axios.post(ServerUrl + "/api/payment/order", { planId: request.planId }, {
+        withCredentials: true,
+        headers: { "Idempotency-Key": request.requestId },
+      })
+      if (order.status === "paid") {
+        complete(order.user)
+        unlock()
+        return
       }
-
-      const rzp = new window.Razorpay(options)
-      rzp.open()
-
-      setLoadingPlan(null);
+      setPending(order)
+      if (!window.Razorpay) throw new Error("Checkout failed to load. Please retry.")
+      let verifying = false
+      const checkout = new window.Razorpay({
+        key: import.meta.env.VITE_RAZORPAY_KEY_ID,
+        amount: order.amount,
+        currency: order.currency,
+        order_id: order.id,
+        name: "AceIt",
+        description: plans.find(({ id }) => id === order.planId)?.name,
+        theme: { color: "#10b981" },
+        modal: { ondismiss: () => { if (!verifying) unlock() } },
+        handler: async (response) => {
+          verifying = true
+          try {
+            const { data } = await axios.post(ServerUrl + "/api/payment/verify", response, { withCredentials: true })
+            complete(data.user)
+          } catch (error) {
+            setMessage(error.response?.data?.message || "Could not verify payment. Resume checkout to check its status.")
+          } finally {
+            unlock()
+          }
+        },
+      })
+      checkout.on("payment.failed", () => setMessage("Payment failed. You can retry the same checkout."))
+      checkout.open()
     } catch (error) {
-     console.log(error)
-     setLoadingPlan(null);
+      setMessage(error.response?.data?.message || error.message || "Checkout could not be opened.")
+      unlock()
     }
   }
 
@@ -127,6 +181,7 @@ function Pricing() {
       </div>
 
 
+      {message && <p role="alert" className="mx-auto mb-6 max-w-3xl text-center text-red-700">{message}</p>}
       <div className='grid md:grid-cols-2 lg:grid-cols-3 gap-8 max-w-6xl mx-auto'>
 
         {plans.map((plan) => {
@@ -194,7 +249,7 @@ function Pricing() {
 
               {!plan.default &&
                 <button
-                disabled={loadingPlan === plan.id}
+                disabled={Boolean(loadingPlan) || !catalog.some(({ id }) => id === plan.id) || (pending && pending.planId !== plan.id)}
                   onClick={(e) => {
                     e.stopPropagation();
                     if (!isSelected) {
@@ -209,7 +264,7 @@ function Pricing() {
                   {loadingPlan === plan.id
                     ? "Processing..."
                     : isSelected
-                      ? "Proceed to Pay"
+                      ? (pending?.planId === plan.id ? "Resume Checkout" : "Proceed to Pay")
                       : "Select Plan"}
 
                 </button>

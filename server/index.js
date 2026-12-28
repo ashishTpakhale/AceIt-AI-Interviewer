@@ -8,6 +8,7 @@ import authRouter from "./routes/auth.route.js"
 import userRouter from "./routes/user.route.js"
 import interviewRouter from "./routes/interview.route.js"
 import paymentRouter from "./routes/payment.route.js"
+import { paymentHandlers } from "./controllers/payment.controller.js"
 import { handleError } from "./middlewares/errors.js"
 import { trustedOrigin } from "./middlewares/trustedOrigin.js"
 
@@ -18,6 +19,7 @@ app.use(cors({
     credentials:true
 }))
 
+app.post("/api/payment/webhook", express.raw({ type: "application/json", limit: "128kb", inflate: false }), paymentHandlers().webhook)
 app.use(express.json())
 app.use(cookieParser())
 app.use("/api", trustedOrigin(clientOrigin))

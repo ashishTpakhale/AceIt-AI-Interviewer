@@ -7,7 +7,7 @@ import {
     FaMicrophoneAlt,
     FaChartLine,
 } from "react-icons/fa";
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import axios from "axios"
 import { ServerUrl } from '../App';
 import { useDispatch, useSelector } from 'react-redux';
@@ -22,9 +22,11 @@ function Step1SetUp({ onStart }) {
     const [loading, setLoading] = useState(false);
     const [projects, setProjects] = useState([]);
     const [skills, setSkills] = useState([]);
-    const [resumeText, setResumeText] = useState("");
     const [analysisDone, setAnalysisDone] = useState(false);
     const [analyzing, setAnalyzing] = useState(false);
+    const [setupError, setSetupError] = useState("");
+    const starting = useRef(false);
+    const request = useRef(null);
 
 
     const handleUploadResume = async () => {
@@ -37,13 +39,10 @@ function Step1SetUp({ onStart }) {
         try {
             const result = await axios.post(ServerUrl + "/api/interview/resume", formdata, { withCredentials: true })
 
-            console.log(result.data)
-
             setRole(result.data.role || "");
             setExperience(result.data.experience || "");
             setProjects(result.data.projects || []);
             setSkills(result.data.skills || []);
-            setResumeText(result.data.resumeText || "");
             setAnalysisDone(true);
 
             setAnalyzing(false);
@@ -55,18 +54,26 @@ function Step1SetUp({ onStart }) {
     }
 
     const handleStart = async () => {
+        if (starting.current) return;
+        starting.current = true;
         setLoading(true)
+        setSetupError("")
         try {
-           const result = await axios.post(ServerUrl + "/api/interview/generate-questions" , {role, experience, mode , resumeText, projects, skills } , {withCredentials:true}) 
-           console.log(result.data)
+            const payload = { role, experience, mode, projects, skills };
+            const setup = JSON.stringify(payload);
+            if (request.current?.setup !== setup) request.current = { setup, id: crypto.randomUUID() };
+            const result = await axios.post(ServerUrl + "/api/interview/generate-questions", payload, {
+                withCredentials: true, headers: { "Idempotency-Key": request.current.id },
+            });
            if(userData){
             dispatch(setUserData({...userData , credits:result.data.creditsLeft}))
            }
-           setLoading(false)
            onStart(result.data)
 
         } catch (error) {
-            console.log(error)
+            setSetupError(error.response?.data?.message || "Could not start the interview. Please retry.")
+        } finally {
+            starting.current = false
             setLoading(false)
         }
     }
@@ -255,10 +262,11 @@ function Step1SetUp({ onStart }) {
                             whileHover={{ scale: 1.03 }}
                             whileTap={{ scale: 0.95 }}
                             className='w-full disabled:bg-gray-600 bg-green-600 hover:bg-green-700 text-white py-3 rounded-full text-lg font-semibold transition duration-300 shadow-md'>
-                            {loading ? "Staring...":"Start Interview"}
+                            {loading ? "Starting…":"Start Interview"}
 
 
                         </motion.button>
+                        {setupError && <p role="alert" className="mt-2 text-red-700">{setupError}</p>}
                     </div>
 
                 </motion.div>
