@@ -137,6 +137,7 @@ function Step3Report({ report }) {
   // ================= QUESTION TABLE =================
   autoTable(doc, {
   startY: currentY,
+  rowPageBreak: "avoid",
   margin: { left: margin, right: margin },
   head: [["#", "Question", "Score", "Feedback"]],
   body: questionWiseScore.map((q, i) => [
