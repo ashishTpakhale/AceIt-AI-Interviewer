@@ -1,13 +1,11 @@
 
 import { initializeApp } from "firebase/app";
 import {getAuth, GoogleAuthProvider} from "firebase/auth"
+const projectId = import.meta.env.VITE_FIREBASE_PROJECT_ID || "aceit-2d401";
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_APIKEY,
-  authDomain: "aceit-2d401.firebaseapp.com",
-  projectId: "aceit-2d401",
-  storageBucket: "aceit-2d401.firebasestorage.app",
-  messagingSenderId: "604530036018",
-  appId: "1:604530036018:web:0b9cb1b66c0af17c031b2b"
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || `${projectId}.firebaseapp.com`,
+  projectId,
 };
 
 const app = initializeApp(firebaseConfig);

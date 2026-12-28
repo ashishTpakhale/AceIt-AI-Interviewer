@@ -6,8 +6,10 @@
   "author": "",
   "type": "module",
   "main": "index.js",
+  "engines": { "node": ">=24" },
   "scripts": {
     "dev": "node --watch index.js",
+    "start": "node index.js",
     "test": "node --test"
   },
   "dependencies": {
