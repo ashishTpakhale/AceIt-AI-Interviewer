@@ -1,24 +1,51 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import api, { isCanceled } from '../utils/api'
 import { FaArrowLeft } from 'react-icons/fa'
 function InterviewHistory() {
     const [result, setResult] = useState(null)
     const [version, setVersion] = useState(0)
+    const [pageError, setPageError] = useState("")
+    const [loadingMore, setLoadingMore] = useState(false)
+    const paging = useRef(null)
     const navigate = useNavigate()
 
     useEffect(() => {
         const controller = new AbortController()
         api.get("/api/interview/get-interview", { signal: controller.signal })
-            .then(({ data }) => setResult({ interviews: data, version }))
+            .then(({ data, headers }) => setResult({ interviews: data, nextCursor: headers["x-next-cursor"], version }))
             .catch((error) => {
                 if (!isCanceled(error)) setResult({ error: error.response?.data?.message || "Could not load history.", version })
             })
-        return () => controller.abort()
+        return () => {
+            controller.abort()
+            paging.current?.abort()
+        }
     }, [version])
 
     const data = result?.version === version ? result : null
     const interviews = data?.interviews || []
+
+    const loadMore = async () => {
+        if (!data?.nextCursor || paging.current) return
+        const controller = new AbortController()
+        paging.current = controller
+        setLoadingMore(true)
+        setPageError("")
+        try {
+            const response = await api.get("/api/interview/get-interview", {
+                params: { cursor: data.nextCursor }, signal: controller.signal,
+            })
+            setResult((previous) => previous?.version === version ? {
+                ...previous, interviews: [...previous.interviews, ...response.data], nextCursor: response.headers["x-next-cursor"],
+            } : previous)
+        } catch (error) {
+            if (!isCanceled(error)) setPageError(error.response?.data?.message || "Could not load more interviews.")
+        } finally {
+            paging.current = null
+            if (!controller.signal.aborted) setLoadingMore(false)
+        }
+    }
 
     return (
         <div className='min-h-screen bg-linear-to-br from-gray-50 to-emerald-50 py-10' >
@@ -107,6 +134,14 @@ function InterviewHistory() {
 
                     </div>
                 }
+                {pageError && <p className="mt-4 text-center text-red-700" role="alert">{pageError}</p>}
+                {data?.nextCursor && (
+                    <div className="mt-6 text-center">
+                        <button onClick={loadMore} disabled={loadingMore} className="rounded-xl bg-white px-4 py-2 shadow">
+                            {loadingMore ? "Loading…" : "Load more"}
+                        </button>
+                    </div>
+                )}
             </div>
 
         </div>

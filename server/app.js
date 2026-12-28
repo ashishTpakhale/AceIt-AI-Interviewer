@@ -18,7 +18,10 @@ export function createApp(config, isReady) {
   app.use(helmet({ strictTransportSecurity: config.production ? undefined : false }));
   app.get("/healthz", (req, res) => res.sendStatus(200));
   app.get("/readyz", (req, res) => res.sendStatus(isReady() ? 200 : 503));
-  app.use(cors({ origin: (origin, done) => done(null, origin === config.origin), credentials: true }));
+  app.use(cors({
+    origin: (origin, done) => done(null, origin === config.origin),
+    credentials: true, exposedHeaders: ["X-Next-Cursor"],
+  }));
   app.use("/api", (req, res, next) => {
     res.set("Cache-Control", "no-store");
     if (!isReady()) return res.status(503).json({ message: "The API is temporarily unavailable." });

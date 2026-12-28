@@ -2,6 +2,7 @@ import { extractResume } from "../services/resume.js";
 import { resumeDetails } from "../services/interviewAi.js";
 import User from "../models/user.model.js";
 import { beginQuestion, completeInterview, interviewProgress, recordAnswer, reportDetails } from "../services/interviewProgress.js";
+import { interviewHistory } from "../services/interviewHistory.js";
 import { askAi } from "../services/openRouter.service.js";
 import { startInterview } from "../services/interviewCredits.js";
 import { validRequestId } from "../services/payments.js";
@@ -87,9 +88,8 @@ export const getInterviewSession = async (req, res) => {
 };
 
 export const getMyInterviews = async (req, res) => {
-  const interviews = await Interview.find({ userId: req.userId, generationState: { $ne: "pending" } })
-    .sort({ createdAt: -1 })
-    .select("role experience mode finalScore status createdAt");
+  const { interviews, nextCursor } = await interviewHistory(req.userId, req.query.cursor);
+  if (nextCursor) res.set("X-Next-Cursor", nextCursor);
   res.json(interviews);
 };
 

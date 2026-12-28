@@ -13,6 +13,7 @@ import { findGoogleAccount } from "../services/accounts.js";
 import { paymentHandlers } from "../controllers/payment.controller.js";
 import { startInterview } from "../services/interviewCredits.js";
 import { beginQuestion, completeInterview, recordAnswer } from "../services/interviewProgress.js";
+import { interviewHistory } from "../services/interviewHistory.js";
 import { fulfillPayment, plans, provisionOrder, reserveOrder } from "../services/payments.js";
 
 const uri = process.env.TEST_MONGODB_URL;
@@ -231,5 +232,22 @@ describe("isolated replica set", { skip: !uri && "Set TEST_MONGODB_URL to a disp
     assert.equal(report.finalScore, 0);
     assert.equal(report.questionWiseScore[0].question, questions[0].question);
     assert.equal(report.questionWiseScore[0].answer, undefined);
+  });
+
+  test("history keeps stable pages for tied timestamps and excludes pending and other users' interviews", async () => {
+    const user = await newUser();
+    const other = await newUser();
+    const createdAt = new Date("2026-01-01T00:00:00Z");
+    const entry = { userId: user._id, role: "Developer", experience: "2", mode: "HR", createdAt };
+    const expected = await Interview.insertMany(Array.from({ length: 21 }, () => ({ ...entry })));
+    await Interview.insertMany([{ ...entry, userId: other._id }, { ...entry, generationState: "pending" }]);
+    const first = await interviewHistory(user._id);
+    assert.equal(first.interviews.length, 20);
+    assert.ok(first.nextCursor);
+    const next = await interviewHistory(user._id, first.nextCursor);
+    assert.equal(next.nextCursor, null);
+    assert.deepEqual([...first.interviews, ...next.interviews].map(({ _id }) => String(_id)),
+      expected.map(({ _id }) => String(_id)).sort().reverse());
+    await assert.rejects(interviewHistory(user._id, ["invalid"]), { status: 400 });
   });
 });

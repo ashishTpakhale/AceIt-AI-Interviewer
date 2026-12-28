@@ -57,6 +57,7 @@ const interviewSchema = new mongoose.Schema({
 interviewSchema.index({ userId: 1, requestId: 1 }, {
     unique: true, partialFilterExpression: { requestId: { $type: "string" } },
 });
+interviewSchema.index({ userId: 1, createdAt: -1, _id: -1 });
 
 const Interview = mongoose.model("Interview" , interviewSchema)
 
