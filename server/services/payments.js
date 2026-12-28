@@ -40,6 +40,7 @@ export async function reserveOrder(userId, requestId, plan) {
       { upsert: true, returnDocument: "after" },
     );
     if (pending.requestId !== requestId) throw new HttpError(409, "Resume the pending checkout first.");
+    if (pending.planId !== plan.id) throw new HttpError(409, "This checkout already uses another plan.");
     return pending;
   } catch (error) {
     if (error.code !== 11000) throw error;

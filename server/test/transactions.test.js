@@ -76,6 +76,18 @@ describe("isolated replica set", { skip: !uri && "Set TEST_MONGODB_URL to a disp
     assert.equal(creations, 1);
   });
 
+  test("binds a checkout request ID to a single plan during concurrent requests", async () => {
+    const user = await newUser();
+    const requestId = randomUUID();
+    const outcomes = await Promise.allSettled(plans.map((plan) => reserveOrder(user._id, requestId, plan)));
+    const winner = outcomes.findIndex(({ status }) => status === "fulfilled");
+    assert.notEqual(winner, -1);
+    assert.equal(outcomes[winner].value.planId, plans[winner].id);
+    assert.equal(outcomes[1 - winner].status, "rejected");
+    assert.equal(outcomes[1 - winner].reason.status, 409);
+    assert.equal(await Payment.countDocuments({ userId: user._id, requestId }), 1);
+  });
+
   test("rejects wrong ownership and captured details and credits concurrent checkout and webhook only once", async () => {
     const user = await newUser();
     const stranger = await newUser();
