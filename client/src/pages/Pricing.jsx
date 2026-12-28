@@ -1,9 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { FaArrowLeft, FaCheckCircle } from 'react-icons/fa'
 import { useNavigate } from 'react-router-dom'
 import { motion } from "motion/react";
-import axios from 'axios';
-import { ServerUrl } from '../App';
+import api, { isCanceled } from '../utils/api';
+import { readSessionValue, writeSessionValue } from '../utils/sessionStorage';
 import { useDispatch, useSelector } from 'react-redux';
 import { setUserData } from '../redux/userSlice';
 function Pricing() {
@@ -66,10 +66,10 @@ function Pricing() {
 
   useEffect(() => {
     const controller = new AbortController()
-    axios.get(ServerUrl + "/api/payment/plans", { signal: controller.signal })
+    api.get("/api/payment/plans", { signal: controller.signal })
       .then(({ data }) => setCatalog(data))
       .catch((error) => {
-        if (!axios.isCancel(error)) setMessage("Pricing is temporarily unavailable.")
+        if (!isCanceled(error)) setMessage("Pricing is temporarily unavailable.")
       })
     return () => controller.abort()
   }, [])
@@ -77,13 +77,13 @@ function Pricing() {
   useEffect(() => {
     if (!requestKey) return
     const controller = new AbortController()
-    axios.get(ServerUrl + "/api/payment/pending", { withCredentials: true, signal: controller.signal })
+    api.get("/api/payment/pending", { signal: controller.signal })
       .then(({ data }) => {
         setPending(data.order)
         if (data.order) setSelectedPlan(data.order.planId)
       })
       .catch((error) => {
-        if (!axios.isCancel(error)) setMessage("Could not check your pending checkout.")
+        if (!isCanceled(error)) setMessage("Could not check your pending checkout.")
       })
     return () => controller.abort()
   }, [requestKey])
@@ -107,19 +107,18 @@ function Pricing() {
       setLoadingPlan(null)
     }
     const complete = (updatedUser) => {
-      sessionStorage.removeItem(requestKey)
+      writeSessionValue(requestKey, null)
       dispatch(setUserData(updatedUser))
       navigate("/")
     }
     try {
       // Look up the durable order before creating a new checkout, including after refresh.
-      const { data: recovery } = await axios.get(ServerUrl + "/api/payment/pending", { withCredentials: true })
-      const saved = recovery.order || JSON.parse(sessionStorage.getItem(requestKey) || "null")
+      const { data: recovery } = await api.get("/api/payment/pending")
+      const saved = recovery.order || readSessionValue(requestKey)
       const request = saved || { planId: plan.id, requestId: crypto.randomUUID() }
       setSelectedPlan(request.planId)
-      sessionStorage.setItem(requestKey, JSON.stringify({ planId: request.planId, requestId: request.requestId }))
-      const { data: order } = await axios.post(ServerUrl + "/api/payment/order", { planId: request.planId }, {
-        withCredentials: true,
+      writeSessionValue(requestKey, { planId: request.planId, requestId: request.requestId })
+      const { data: order } = await api.post("/api/payment/order", { planId: request.planId }, {
         headers: { "Idempotency-Key": request.requestId },
       })
       if (order.status === "paid") {
@@ -142,7 +141,7 @@ function Pricing() {
         handler: async (response) => {
           verifying = true
           try {
-            const { data } = await axios.post(ServerUrl + "/api/payment/verify", response, { withCredentials: true })
+            const { data } = await api.post("/api/payment/verify", response)
             complete(data.user)
           } catch (error) {
             setMessage(error.response?.data?.message || "Could not verify payment. Resume checkout to check its status.")

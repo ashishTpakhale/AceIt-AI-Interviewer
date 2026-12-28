@@ -1,19 +1,18 @@
-import React from 'react'
 import { BsRobot } from "react-icons/bs";
 import { IoSparkles } from "react-icons/io5";
 import { motion } from "motion/react"
 import { FcGoogle } from "react-icons/fc";
 import { signInWithPopup } from 'firebase/auth';
 import { auth, provider } from '../utils/firebase';
-import axios from 'axios';
-import { ServerUrl } from '../App';
+import api from '../utils/api';
 import { useDispatch } from 'react-redux';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { setUserData } from '../redux/userSlice';
 import { useState } from 'react';
 function Auth({isModel = false}) {
     const dispatch = useDispatch()
     const navigate = useNavigate()
+    const location = useLocation()
     const [pending, setPending] = useState(false)
     const [message, setMessage] = useState("")
 
@@ -24,10 +23,10 @@ function Auth({isModel = false}) {
         try {
             const response = await signInWithPopup(auth,provider)
             const idToken = await response.user.getIdToken()
-            const result = await axios.post(ServerUrl + "/api/auth/google" , {idToken} , {withCredentials:true})
+            const result = await api.post("/api/auth/google", { idToken })
             dispatch(setUserData(result.data))
             if (!isModel) {
-                navigate("/")
+                navigate(location.state?.returnTo || "/", { replace: true })
             }
         } catch (error) {
             setMessage(error.response?.data?.message || "Google sign-in failed. Please try again.")

@@ -1,29 +1,24 @@
-import React, { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import axios from "axios"
-import { ServerUrl } from '../App'
+import { useEffect, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import api, { isCanceled } from '../utils/api'
 import { FaArrowLeft } from 'react-icons/fa'
 function InterviewHistory() {
-    const [interviews, setInterviews] = useState([])
+    const [result, setResult] = useState(null)
+    const [version, setVersion] = useState(0)
     const navigate = useNavigate()
 
     useEffect(() => {
-        const getMyInterviews = async () => {
-            try {
-                const result = await axios.get(ServerUrl + "/api/interview/get-interview", { withCredentials: true })
+        const controller = new AbortController()
+        api.get("/api/interview/get-interview", { signal: controller.signal })
+            .then(({ data }) => setResult({ interviews: data, version }))
+            .catch((error) => {
+                if (!isCanceled(error)) setResult({ error: error.response?.data?.message || "Could not load history.", version })
+            })
+        return () => controller.abort()
+    }, [version])
 
-                setInterviews(result.data)
-
-            } catch (error) {
-                console.log(error)
-            }
-
-        }
-
-        getMyInterviews()
-
-    }, [])
-
+    const data = result?.version === version ? result : null
+    const interviews = data?.interviews || []
 
     return (
         <div className='min-h-screen bg-linear-to-br from-gray-50 to-emerald-50 py-10' >
@@ -46,7 +41,10 @@ function InterviewHistory() {
                 </div>
 
 
-                {interviews.length === 0 ?
+                {!data ? <p role="status">Loading interview history…</p> :
+                    data.error ? <div role="alert" className="text-red-700">
+                        {data.error} <button className="underline" onClick={() => setVersion(version + 1)}>Retry</button>
+                    </div> : interviews.length === 0 ?
                     <div className='bg-white p-10 rounded-2xl shadow text-center'>
                         <p className='text-gray-500'>
                             No interviews found. Start your first interview.
@@ -57,9 +55,9 @@ function InterviewHistory() {
                     :
 
                     <div className='grid gap-6'>
-                        {interviews.map((item, index) => (
-                            <div key={index}
-                            onClick={()=>navigate(`/report/${item._id}`)}
+                        {interviews.map((item) => (
+                            <Link key={item._id}
+                            to={item.status === "completed" ? `/report/${item._id}` : `/interview?id=${item._id}`}
                              className='bg-white p-6 rounded-2xl shadow-md hover:shadow-xl transition-all duration-300 cursor-pointer border border-gray-100'>
                                 <div className='flex flex-col md:flex-row md:items-center md:justify-between gap-4'>
                                     <div>
@@ -95,14 +93,14 @@ function InterviewHistory() {
                                                     : "bg-yellow-100 text-yellow-700"
                                                 }`}
                                         >
-                                            {item.status}
+                                            {item.status === "completed" ? "Completed" : "Resume"}
                                         </span>
 
 
                                     </div>
                                 </div>
 
-                            </div>
+                            </Link>
 
                         ))
                         }

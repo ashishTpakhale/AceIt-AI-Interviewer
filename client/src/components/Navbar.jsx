@@ -1,4 +1,3 @@
-import React from 'react'
 import { useDispatch, useSelector } from 'react-redux'
 import { motion } from "motion/react"
 import { BsRobot, BsCoin } from "react-icons/bs";
@@ -6,8 +5,7 @@ import { HiOutlineLogout } from "react-icons/hi";
 import { FaUserAstronaut } from "react-icons/fa";
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import axios from 'axios';
-import { ServerUrl } from '../App';
+import api from '../utils/api';
 import { setUserData } from '../redux/userSlice';
 import { signOut } from 'firebase/auth';
 import { auth } from '../utils/firebase';
@@ -19,18 +17,19 @@ function Navbar() {
     const navigate = useNavigate()
     const dispatch = useDispatch()
     const [showAuth, setShowAuth] = useState(false);
+    const [logoutError, setLogoutError] = useState("");
 
     const handleLogout = async () => {
         try {
-            await axios.post(ServerUrl + "/api/auth/logout", {}, {withCredentials:true})
+            setLogoutError("")
+            await api.post("/api/auth/logout")
             dispatch(setUserData(null))
-            await signOut(auth)
             setShowCreditPopup(false)
             setShowUserPopup(false)
             navigate("/")
-
+            await signOut(auth)
         } catch (error) {
-            console.log(error)
+            setLogoutError(error.response?.data?.message || "Could not complete sign-out. Please retry.")
         }
     }
   return (
@@ -40,6 +39,7 @@ function Navbar() {
         animate={{opacity:1 , y:0}}
         transition={{duration: 0.3}}
         className='w-full max-w-6xl bg-white rounded-[24px] shadow-sm border border-gray-200 px-8 py-4 flex justify-between items-center relative'>
+            {logoutError && <p role="alert" className="absolute top-full left-4 mt-2 text-red-700">{logoutError}</p>}
             <div className='flex items-center gap-3 cursor-pointer'>
                 <div className='bg-black text-white p-2 rounded-lg'>
                     <BsRobot size={18}/>

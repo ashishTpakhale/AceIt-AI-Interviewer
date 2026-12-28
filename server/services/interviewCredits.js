@@ -2,23 +2,21 @@ import mongoose from "mongoose";
 import Interview from "../models/interview.model.js";
 import User from "../models/user.model.js";
 import { HttpError } from "../middlewares/errors.js";
+import { interviewProgress } from "./interviewProgress.js";
 
 const cost = 50;
 
 async function generationResult(interview, user) {
   const account = user || await User.findById(interview.userId).select("name credits");
   if (!account) throw new HttpError(401, "Sign in to continue.");
-  return {
-    interviewId: interview._id, creditsLeft: account.credits, userName: account.name,
-    questions: interview.questions.map(({ _id, question, difficulty, timeLimit }) => ({ _id, question, difficulty, timeLimit })),
-  };
+  return { ...interviewProgress(interview, account), creditsLeft: account.credits };
 }
 
 export async function commitInterview(interview, lease, questions) {
   return mongoose.connection.transaction(async (session) => {
     const saved = await Interview.findOneAndUpdate(
       { _id: interview._id, generationState: "pending", generationLease: lease },
-      { $set: { questions, generationState: "ready" }, $unset: { generationLease: "" } },
+      { $set: { questions, generationState: "ready" }, $unset: { generationLease: "", generationExpiresAt: "" } },
       { session, returnDocument: "after", runValidators: true },
     );
     if (!saved) throw new HttpError(409, "Interview setup changed. Please retry.");
@@ -33,23 +31,37 @@ export async function commitInterview(interview, lease, questions) {
 }
 
 export async function startInterview({ userId, requestId, role, experience, mode, generate }) {
-  let interview;
-  try {
-    interview = await Interview.findOneAndUpdate(
-      { userId, requestId },
-      { $setOnInsert: { role, experience, mode, generationState: "pending" } },
-      { upsert: true, returnDocument: "after", runValidators: true },
-    );
-  } catch (error) {
-    if (error.code !== 11000) throw error;
-    interview = await Interview.findOne({ userId, requestId });
-    if (!interview) throw error;
+  const identity = { userId, requestId };
+  let interview = await Interview.findOne(identity);
+  if (!interview) {
+    if (!await User.exists({ _id: userId, credits: { $gte: cost } })) {
+      // A replay can race with the transaction that consumed the last credits.
+      interview = await Interview.findOne(identity);
+      if (!interview) throw new HttpError(409, "You need 50 credits to start an interview.");
+    } else {
+      try {
+        interview = await Interview.findOneAndUpdate(
+          identity,
+          { $setOnInsert: {
+            role, experience, mode, generationState: "pending",
+            generationExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+          } },
+          { upsert: true, returnDocument: "after", runValidators: true },
+        );
+      } catch (error) {
+        if (error.code !== 11000) throw error;
+        interview = await Interview.findOne(identity);
+        if (!interview) throw error;
+      }
+    }
   }
-  if (interview.generationState === "ready") return generationResult(interview);
   if (interview.role !== role || interview.experience !== experience || interview.mode !== mode) {
     throw new HttpError(409, "This request ID belongs to another interview setup.");
   }
+  if (interview.generationState === "ready") return generationResult(interview);
   if (!await User.exists({ _id: userId, credits: { $gte: cost } })) {
+    const replay = await Interview.findOne({ ...identity, generationState: "ready" });
+    if (replay) return generationResult(replay);
     throw new HttpError(409, "You need 50 credits to start an interview.");
   }
   const now = new Date();

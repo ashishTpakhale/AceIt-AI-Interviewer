@@ -1,39 +1,32 @@
-import React, { useEffect, useState } from 'react'
-import { useParams } from 'react-router-dom'
-import axios from "axios"
-import { ServerUrl } from '../App';
-import Step3Report from '../components/Step3Report';
-function InterviewReport() {
-  const {id} = useParams()
-  const [report,setReport] = useState(null);
-   
-  useEffect(()=>{
-    const fetchReport = async () => {
-      try {
-        const result = await axios.get(ServerUrl + "/api/interview/report/" + id , {withCredentials:true})
+import { useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import api, { isCanceled } from "../utils/api";
+import Step3Report from "../components/Step3Report";
 
-        console.log(result.data)
-        setReport(result.data)
-      } catch (error) {
-        console.log(error)
-      }
-    }
+export default function InterviewReport() {
+  const { id } = useParams();
+  const [result, setResult] = useState(null);
+  const [version, setVersion] = useState(0);
 
-    fetchReport()
-  },[])
+  useEffect(() => {
+    const controller = new AbortController();
+    api.get("/api/interview/report/" + encodeURIComponent(id), { signal: controller.signal })
+      .then(({ data }) => setResult({ id, version, report: data }))
+      .catch((error) => {
+        if (!isCanceled(error)) setResult({ id, version, error: error.response?.data?.message || "Could not load the report." });
+      });
+    return () => controller.abort();
+  }, [id, version]);
 
-
-    if (!report) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <p className="text-gray-500 text-lg">
-          Loading Report...
-        </p>
-      </div>
-    );
-  }
-
-  return <Step3Report report={report}/>
+  if (result?.id === id && result.version === version && result.report) return <Step3Report report={result.report} />;
+  const error = result?.id === id && result.version === version ? result.error : null;
+  return (
+    <div className="min-h-screen flex flex-col items-center justify-center gap-3">
+      {error ? <>
+        <p role="alert">{error}</p>
+        <button className="underline" onClick={() => setVersion(version + 1)}>Retry</button>
+        <Link className="underline" to="/history">History</Link>
+      </> : <p className="text-gray-500 text-lg">Loading report…</p>}
+    </div>
+  );
 }
-
-export default InterviewReport

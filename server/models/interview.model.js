@@ -6,10 +6,14 @@ const questionsSchema = new mongoose.Schema({
   timeLimit: Number,
   answer: String,
   feedback: String,
-  score: { type: Number, default: 0 },
-  confidence: { type: Number, default: 0 },
-communication: { type: Number, default: 0 },
-correctness: { type: Number, default: 0 },
+  score: { type: Number, default: 0, min: 0, max: 10 },
+  confidence: { type: Number, default: 0, min: 0, max: 10 },
+  communication: { type: Number, default: 0, min: 0, max: 10 },
+  correctness: { type: Number, default: 0, min: 0, max: 10 },
+  startedAt: Date,
+  receivedAt: Date,
+  gradingUntil: Date,
+  submittedAt: Date,
 })
 
 
@@ -38,6 +42,7 @@ const interviewSchema = new mongoose.Schema({
     requestId: String,
     generationState: { type: String, enum: ["pending", "ready"] },
     generationLease: Date,
+    generationExpiresAt: { type: Date, expires: 0 },
     questions:[questionsSchema],
 
     finalScore: { type: Number, default: 0 },

@@ -1,4 +1,3 @@
-import React from 'react'
 import { motion } from "motion/react"
 import {
     FaUserTie,
@@ -8,8 +7,8 @@ import {
     FaChartLine,
 } from "react-icons/fa";
 import { useRef, useState } from 'react';
-import axios from "axios"
-import { ServerUrl } from '../App';
+import api from '../utils/api';
+import { interviewRequest, writeSessionValue } from '../utils/sessionStorage';
 import { useDispatch, useSelector } from 'react-redux';
 import { setUserData } from '../redux/userSlice';
 function Step1SetUp({ onStart }) {
@@ -39,7 +38,7 @@ function Step1SetUp({ onStart }) {
         formdata.append("resume", resumeFile)
 
         try {
-            const result = await axios.post(ServerUrl + "/api/interview/resume", formdata, { withCredentials: true })
+            const result = await api.post("/api/interview/resume", formdata)
 
             setRole(result.data.role || "");
             setExperience(result.data.experience || "");
@@ -62,10 +61,12 @@ function Step1SetUp({ onStart }) {
         try {
             const payload = { role, experience, mode, projects, skills };
             const setup = JSON.stringify(payload);
-            if (request.current?.setup !== setup) request.current = { setup, id: crypto.randomUUID() };
-            const result = await axios.post(ServerUrl + "/api/interview/generate-questions", payload, {
-                withCredentials: true, headers: { "Idempotency-Key": request.current.id },
+            const storageKey = "aceit-interview-request:" + userData._id;
+            if (request.current?.setup !== setup) request.current = { setup, id: await interviewRequest(setup, storageKey) };
+            const result = await api.post("/api/interview/generate-questions", payload, {
+                headers: { "Idempotency-Key": request.current.id },
             });
+            writeSessionValue(storageKey, null);
            if(userData){
             dispatch(setUserData({...userData , credits:result.data.creditsLeft}))
            }
