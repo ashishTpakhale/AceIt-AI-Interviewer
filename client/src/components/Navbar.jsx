@@ -9,6 +9,8 @@ import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { ServerUrl } from '../App';
 import { setUserData } from '../redux/userSlice';
+import { signOut } from 'firebase/auth';
+import { auth } from '../utils/firebase';
 import AuthModel from './AuthModel';
 function Navbar() {
     const {userData} = useSelector((state)=>state.user)
@@ -20,8 +22,9 @@ function Navbar() {
 
     const handleLogout = async () => {
         try {
-            await axios.get(ServerUrl + "/api/auth/logout" , {withCredentials:true})
+            await axios.post(ServerUrl + "/api/auth/logout", {}, {withCredentials:true})
             dispatch(setUserData(null))
+            await signOut(auth)
             setShowCreditPopup(false)
             setShowUserPopup(false)
             navigate("/")

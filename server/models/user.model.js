@@ -10,12 +10,20 @@ const userSchema = new mongoose.Schema({
         unique:true,
         required:true
     },
+    firebaseUid:{
+        type:String
+    },
     credits:{
         type:Number,
         default:100
     }
 
 }, {timestamps:true})
+
+userSchema.index({ firebaseUid: 1 }, {
+    unique: true, partialFilterExpression: { firebaseUid: { $type: "string" } },
+});
+userSchema.index({ email: 1 }, { collation: { locale: "en", strength: 2 }, name: "email_lookup" });
 
 const User = mongoose.model("User" , userSchema)
 

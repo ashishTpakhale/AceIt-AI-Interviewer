@@ -10,24 +10,29 @@ import { ServerUrl } from '../App';
 import { useDispatch } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import { setUserData } from '../redux/userSlice';
+import { useState } from 'react';
 function Auth({isModel = false}) {
     const dispatch = useDispatch()
     const navigate = useNavigate()
+    const [pending, setPending] = useState(false)
+    const [message, setMessage] = useState("")
 
     const handleGoogleAuth = async () => {
+        if (pending) return
+        setPending(true)
+        setMessage("")
         try {
             const response = await signInWithPopup(auth,provider)
-            let User = response.user
-            let name = User.displayName
-            let email = User.email
-            const result = await axios.post(ServerUrl + "/api/auth/google" , {name , email} , {withCredentials:true})
+            const idToken = await response.user.getIdToken()
+            const result = await axios.post(ServerUrl + "/api/auth/google" , {idToken} , {withCredentials:true})
             dispatch(setUserData(result.data))
             if (!isModel) {
                 navigate("/")
             }
         } catch (error) {
-            console.log(error)
-              dispatch(setUserData(null))
+            setMessage(error.response?.data?.message || "Google sign-in failed. Please try again.")
+        } finally {
+            setPending(false)
         }
     }
   return (
@@ -69,14 +74,16 @@ function Auth({isModel = false}) {
 
             <motion.button 
             onClick={handleGoogleAuth}
+            disabled={pending}
             whileHover={{opacity:0.9 , scale:1.03}}
             whileTap={{opacity:1 , scale:0.98}}
             className='w-full flex items-center justify-center gap-3 py-3 bg-black text-white rounded-full shadow-md '>
                 <FcGoogle size={20}/>
-                Continue with Google
+                {pending ? "Signing in…" : "Continue with Google"}
 
    
             </motion.button>
+            {message && <p role="alert" className="mt-4 text-red-700">{message}</p>}
         </motion.div>
 
       

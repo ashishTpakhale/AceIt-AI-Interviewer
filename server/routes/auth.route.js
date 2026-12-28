@@ -1,11 +1,13 @@
-import express from "express"
-import { googleAuth, logOut } from "../controllers/auth.controller.js"
+import { Router } from "express";
+import { authHandlers } from "../controllers/auth.controller.js";
+import { authenticate } from "../middlewares/isAuth.js";
 
-const authRouter = express.Router()
+export function createAuthRouter(dependencies) {
+  const router = Router();
+  const { googleAuth, logOut } = authHandlers(dependencies);
+  router.post("/google", googleAuth);
+  router.post("/logout", authenticate({ sessions: dependencies?.sessions, optional: true }), logOut);
+  return router;
+}
 
-
-authRouter.post("/google",googleAuth)
-authRouter.get("/logout",logOut)
-
-
-export default authRouter
+export default createAuthRouter();

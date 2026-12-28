@@ -1,15 +1,9 @@
-import User from "../models/user.model.js"
+import User from "../models/user.model.js";
+import { HttpError } from "../middlewares/errors.js";
+import { publicUser } from "../services/accounts.js";
 
-
-export const getCurrentUser = async (req,res) => {
-    try {
-        const userId = req.userId
-        const user = await User.findById(userId)
-        if(!user) {
-            return res.status(404).json({message:"user does not found"})
-        }
-        return res.status(200).json(user)
-    } catch (error) {
-         return res.status(500).json({message:`failed to get currentUser ${error}`})
-    }
+export async function getCurrentUser(req, res) {
+  const user = await User.findById(req.userId).select("name email credits");
+  if (!user) throw new HttpError(401, "Sign in to continue.");
+  res.json(publicUser(user));
 }
