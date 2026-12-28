@@ -13,7 +13,9 @@ export function readConfig(env = process.env) {
   const missing = required.filter((key) => !env[key]?.trim());
   if (!env.SARVAM_API_KEY?.trim() && !env.OPENROUTER_API_KEY?.trim()) missing.push("SARVAM_API_KEY or OPENROUTER_API_KEY");
   if (missing.length) throw new Error(`Missing configuration: ${missing.join(", ")}.`);
-  if (env.JWT_SECRET.length < 32) throw new Error("JWT_SECRET must have at least 32 characters.");
+  if (env.JWT_SECRET.length < 32 || env.JWT_SECRET === "replace_with_a_random_secret_at_least_32_characters") {
+    throw new Error("JWT_SECRET must be a generated secret of at least 32 characters.");
+  }
   if (!/^mongodb(?:\+srv)?:\/\//i.test(env.MONGODB_URL)) throw new Error("MONGODB_URL must be a MongoDB URI.");
   const origin = env.CLIENT_ORIGIN || "http://localhost:5173";
   let parsedOrigin;

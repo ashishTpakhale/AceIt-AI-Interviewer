@@ -2,9 +2,10 @@ import axios from "axios";
 import { HttpError } from "../middlewares/errors.js";
 
 export async function askAi(messages, { maxTokens = 700, signal } = {}) {
-  const apiKey = process.env.SARVAM_API_KEY || process.env.OPENROUTER_API_KEY;
+  const sarvamKey = process.env.SARVAM_API_KEY?.trim();
+  const apiKey = sarvamKey || process.env.OPENROUTER_API_KEY?.trim();
   if (!apiKey) throw new HttpError(503, "AI service is unavailable.");
-  const isSarvam = Boolean(process.env.SARVAM_API_KEY);
+  const isSarvam = Boolean(sarvamKey);
   const endpoint = isSarvam
     ? "https://api.sarvam.ai/v1/chat/completions"
     : "https://openrouter.ai/api/v1/chat/completions";

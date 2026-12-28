@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import axios from "axios";
 import { answerScores, redactResume, resumeDetails } from "../services/interviewAi.js";
 import { extractResume } from "../services/resume.js";
 import { concurrentRequests, limitedWork } from "../middlewares/limits.js";
+import { askAi } from "../services/openRouter.service.js";
 
 function samplePdf() {
   const content = "BT /F1 12 Tf 70 720 Td (Developer email test@example.test) Tj ET";
@@ -53,4 +55,28 @@ test("limits concurrent work and releases rejected or finished requests", async 
   const [fail] = limitedWork(async () => { throw new Error("AI failed"); });
   await assert.rejects(fail(first, {}), /AI failed/);
   guard({ userId: "first" }, {}, () => {});
+});
+
+test("uses the configured AI provider and turns an upstream timeout into a sanitized response", async (t) => {
+  const adapter = axios.defaults.adapter;
+  const keys = { SARVAM_API_KEY: process.env.SARVAM_API_KEY, OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY };
+  t.after(() => {
+    axios.defaults.adapter = adapter;
+    for (const [key, value] of Object.entries(keys)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  process.env.SARVAM_API_KEY = " ";
+  process.env.OPENROUTER_API_KEY = "mock-openrouter";
+  const messages = [{ role: "user", content: "Test prompt" }];
+  axios.defaults.adapter = async (config) => {
+    assert.equal(new URL(config.url).hostname, "openrouter.ai");
+    assert.equal(JSON.parse(config.data).max_tokens, 100);
+    assert.equal(config.timeout, 20_000);
+    return { data: { choices: [{ message: { content: "Example response." } }] }, status: 200 };
+  };
+  assert.equal(await askAi(messages, { maxTokens: 100 }), "Example response.");
+  axios.defaults.adapter = async () => { throw Object.assign(new Error("Internal provider data"), { code: "ECONNABORTED" }); };
+  await assert.rejects(askAi(messages), { status: 504, message: "The AI service could not respond. Please retry." });
 });

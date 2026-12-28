@@ -13,6 +13,7 @@ const env = {
 test("validates required configuration and agrees on the development port", () => {
   assert.deepEqual(readConfig(env), { port: 8000, origin: "http://localhost:5173", production: false, proxyHops: 0 });
   assert.throws(() => readConfig({ ...env, JWT_SECRET: "short" }), /JWT_SECRET/);
+  assert.throws(() => readConfig({ ...env, JWT_SECRET: "replace_with_a_random_secret_at_least_32_characters" }), /JWT_SECRET/);
   assert.throws(() => readConfig({ ...env, OPENROUTER_API_KEY: "" }), /SARVAM_API_KEY/);
   assert.throws(() => readConfig({ ...env, PORT: "no" }), /PORT/);
 });
