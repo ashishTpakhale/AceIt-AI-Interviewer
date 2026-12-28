@@ -1,6 +1,7 @@
 import express from "express"
 import isAuth from "../middlewares/isAuth.js"
-import { upload } from "../middlewares/multer.js"
+import { uploadResume } from "../middlewares/multer.js"
+import { authenticatedLimit, concurrentRequests, limitedWork } from "../middlewares/limits.js"
 import { analyzeResume, finishInterview, generateQuestion, getInterviewReport, getMyInterviews, submitAnswer } from "../controllers/interview.controller.js"
 
 
@@ -8,9 +9,10 @@ import { analyzeResume, finishInterview, generateQuestion, getInterviewReport, g
 
 const interviewRouter = express.Router()
 
-interviewRouter.post("/resume",isAuth,upload.single("resume"),analyzeResume)
-interviewRouter.post("/generate-questions",isAuth,generateQuestion)
-interviewRouter.post("/submit-answer",isAuth,submitAnswer)
+const aiWorkLimit = concurrentRequests(12, 2);
+interviewRouter.post("/resume", isAuth, authenticatedLimit(4), ...limitedWork(analyzeResume, aiWorkLimit, uploadResume))
+interviewRouter.post("/generate-questions", isAuth, authenticatedLimit(6), ...limitedWork(generateQuestion, aiWorkLimit))
+interviewRouter.post("/submit-answer", isAuth, authenticatedLimit(20), ...limitedWork(submitAnswer, aiWorkLimit))
 interviewRouter.post("/finish",isAuth,finishInterview)
 
 interviewRouter.get("/get-interview",isAuth,getMyInterviews)

@@ -25,6 +25,7 @@ function Step1SetUp({ onStart }) {
     const [analysisDone, setAnalysisDone] = useState(false);
     const [analyzing, setAnalyzing] = useState(false);
     const [setupError, setSetupError] = useState("");
+    const [resumeError, setResumeError] = useState("");
     const starting = useRef(false);
     const request = useRef(null);
 
@@ -32,6 +33,7 @@ function Step1SetUp({ onStart }) {
     const handleUploadResume = async () => {
         if (!resumeFile || analyzing) return;
         setAnalyzing(true)
+        setResumeError("")
 
         const formdata = new FormData()
         formdata.append("resume", resumeFile)
@@ -45,10 +47,9 @@ function Step1SetUp({ onStart }) {
             setSkills(result.data.skills || []);
             setAnalysisDone(true);
 
-            setAnalyzing(false);
-
         } catch (error) {
-            console.log(error)
+            setResumeError(error.response?.data?.message || "Could not analyze the resume. Please retry.")
+        } finally {
             setAnalyzing(false);
         }
     }
@@ -192,7 +193,8 @@ function Step1SetUp({ onStart }) {
                                     accept="application/pdf"
                                     id="resumeUpload"
                                     className='hidden'
-                                    onChange={(e) => setResumeFile(e.target.files[0])} />
+                                    disabled={analyzing}
+                                    onChange={(e) => { setResumeFile(e.target.files[0]); setResumeError(""); }} />
 
                                 <p className='text-gray-600 font-medium'>
                                     {resumeFile ? resumeFile.name : "Click to upload resume (Optional)"}
@@ -200,6 +202,7 @@ function Step1SetUp({ onStart }) {
 
                                 {resumeFile && (
                                     <motion.button
+                                        disabled={analyzing}
                                         whileHover={{ scale: 1.02 }}
                                         onClick={(e) => {
                                             e.stopPropagation();
@@ -218,6 +221,8 @@ function Step1SetUp({ onStart }) {
 
                         )}
 
+                        <p className="text-sm text-gray-500">If you analyze a resume, the AI provider processes text from your PDF. Remove personal details you don’t want to share.</p>
+                        {resumeError && <p role="alert" className="mt-2 text-red-700">{resumeError}</p>}
                         {analysisDone && (
                             <motion.div
                                 initial={{ opacity: 0, y: 20 }}
