@@ -73,10 +73,50 @@ test("uses the configured AI provider and turns an upstream timeout into a sanit
   axios.defaults.adapter = async (config) => {
     assert.equal(new URL(config.url).hostname, "openrouter.ai");
     assert.equal(JSON.parse(config.data).max_tokens, 100);
+    assert.equal(JSON.parse(config.data).response_format, undefined);
     assert.equal(config.timeout, 20_000);
     return { data: { choices: [{ message: { content: "Example response." } }] }, status: 200 };
   };
   assert.equal(await askAi(messages, { maxTokens: 100 }), "Example response.");
   axios.defaults.adapter = async () => { throw Object.assign(new Error("Internal provider data"), { code: "ECONNABORTED" }); };
   await assert.rejects(askAi(messages), { status: 504, message: "The AI service could not respond. Please retry." });
+});
+
+test("requests strict structured outputs from both providers and rejects truncated setup replies", async (t) => {
+  const envKeys = ["SARVAM_API_KEY", "SARVAM_MODEL", "OPENROUTER_API_KEY"];
+  const original = envKeys.map((key) => [key, process.env[key]]);
+  const adapter = axios.defaults.adapter;
+  t.after(() => {
+    axios.defaults.adapter = adapter;
+    for (const [key, value] of original) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const messages = [{ role: "user", content: "Mock interview setup" }];
+  const responseSchema = { name: "setup", schema: { type: "object", properties: {} } };
+  const format = { type: "json_schema", json_schema: { ...responseSchema, strict: true } };
+  process.env.OPENROUTER_API_KEY = "mock-openrouter";
+  delete process.env.SARVAM_API_KEY;
+  axios.defaults.adapter = async (config) => {
+    const request = JSON.parse(config.data);
+    assert.equal(new URL(config.url).hostname, "openrouter.ai");
+    assert.deepEqual(request.response_format, format);
+    assert.deepEqual(request.provider, { require_parameters: true });
+    return { data: { choices: [{ message: { content: "{}" } }] }, status: 200 };
+  };
+  assert.equal(await askAi(messages, { responseSchema }), "{}");
+
+  process.env.SARVAM_API_KEY = "mock-sarvam";
+  process.env.SARVAM_MODEL = "sarvam-105b";
+  axios.defaults.adapter = async (config) => {
+    const request = JSON.parse(config.data);
+    assert.equal(new URL(config.url).hostname, "api.sarvam.ai");
+    assert.deepEqual(request.response_format, format);
+    assert.equal(request.reasoning_effort, null);
+    assert.equal(request.provider, undefined);
+    return { data: { choices: [{ finish_reason: "length", message: { content: "incomplete" } }] }, status: 200 };
+  };
+  await assert.rejects(askAi(messages, { responseSchema }),
+    { status: 502, message: "The AI service returned an incomplete response. Please retry." });
 });
