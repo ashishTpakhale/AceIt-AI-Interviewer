@@ -1,5 +1,17 @@
 import mongoose from "mongoose"
 
+const refundSchema = new mongoose.Schema({
+    id: String,
+    amountPaise: Number,
+}, { _id: false });
+
+const disputeSchema = new mongoose.Schema({
+    id: String,
+    amountPaise: Number,
+    resolved: Boolean,
+    eventTime: Number,
+}, { _id: false });
+
 const paymentSchema = new mongoose.Schema({
      userId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -17,6 +29,9 @@ const paymentSchema = new mongoose.Schema({
     active: Boolean,
     provisioningUntil: Date,
     paidAt: Date,
+    refunds: [refundSchema],
+    disputes: [disputeSchema],
+    revokedCredits: Number,
     status: {
       type: String,
       enum: ["created", "paid", "failed"],

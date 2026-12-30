@@ -31,6 +31,27 @@ const captured = (order) => ({
   currency: order.currency, amount_refunded: 0,
 });
 
+async function reversalCheckout({ credits = 100, paid = true } = {}) {
+  const user = await newUser(credits);
+  const order = await newOrder(user._id);
+  order.razorpayOrderId = "order_" + order.id;
+  await order.save();
+  const payment = { ...captured(order), id: "pay_" + order.id, captured: true };
+  if (paid) await fulfillPayment(order, payment);
+  const handler = paymentHandlers({ fetchPayment: async () => ({ ...payment }) });
+  const secret = "test-payment-reversals";
+  process.env.RAZORPAY_WEBHOOK_SECRET = secret;
+  async function deliver(event, entity, created_at = 1700000000, validSignature = true) {
+    const key = event.startsWith("refund.") ? "refund" : event.startsWith("payment.dispute.") ? "dispute" : "payment";
+    const body = Buffer.from(JSON.stringify({ event, created_at, payload: {
+      [key]: { entity: { payment_id: payment.id, currency: payment.currency, ...entity } },
+    } }));
+    const signature = validSignature ? createHmac("sha256", secret).update(body).digest("hex") : "bad";
+    await handler.webhook({ body, get: () => signature }, { sendStatus: (status) => assert.equal(status, 204) });
+  }
+  return { user, order, payment, deliver };
+}
+
 describe("isolated replica set", { skip: !uri && "Set TEST_MONGODB_URL to a disposable local replica set." }, () => {
   before(async () => {
     assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:\d+\/(?:\?replicaSet=[\w-]+)?$/);
@@ -133,6 +154,229 @@ describe("isolated replica set", { skip: !uri && "Set TEST_MONGODB_URL to a disp
     const unchanged = await Payment.findById(order._id);
     assert.equal(unchanged.status, "created");
     assert.equal(unchanged.razorpayPaymentId, undefined);
+  });
+
+  test("applies concurrent partial refunds once per refund ID and rounds the cumulative amount", async () => {
+    const { user, order, payment, deliver } = await reversalCheckout();
+    payment.amount_refunded = 100;
+    const first = { id: "rfnd_First", status: "processed", amount: 50 };
+    const second = { id: "rfnd_Second", status: "processed", amount: 50 };
+    await Promise.all([
+      deliver("refund.processed", first),
+      deliver("refund.processed", second),
+      deliver("refund.processed", first, 1700000001),
+    ]);
+    let current = await Payment.findById(order._id);
+    assert.deepEqual(current.refunds.map(({ id }) => id).sort(), ["rfnd_First", "rfnd_Second"]);
+    assert.equal(current.revokedCredits, 1);
+    assert.equal((await User.findById(user._id)).credits, 249);
+
+    await deliver("refund.created", { ...first, status: "pending" });
+    await deliver("refund.failed", { ...first, status: "failed" });
+    assert.equal((await User.findById(user._id)).credits, 249);
+
+    Object.assign(payment, { status: "refunded", amount_refunded: 10_000 });
+    await deliver("refund.processed", { id: "rfnd_Remainder", status: "processed", amount: 9900 });
+    current = await Payment.findById(order._id);
+    assert.equal(current.status, "paid");
+    assert.equal(current.active, false);
+    assert.equal(current.revokedCredits, 150);
+    assert.equal((await User.findById(user._id)).credits, 100);
+  });
+
+  test("uses the signed dispute deduction and preserves a partial win against concurrent and delayed events", async () => {
+    const { user, order, deliver } = await reversalCheckout();
+    const dispute = { id: "disp_Partial", amount: 4000, status: "open", amount_deducted: 4000 };
+    await deliver("payment.dispute.created", dispute, 10);
+    assert.equal((await User.findById(user._id)).credits, 190);
+    const underReview = { ...dispute, status: "under_review" };
+    await deliver("payment.dispute.under_review", underReview, 11);
+    const won = { ...dispute, status: "won", amount_deducted: 1000 };
+    await Promise.all([
+      deliver("payment.dispute.won", won, 12),
+      deliver("payment.dispute.action_required", dispute, 12),
+      deliver("payment.dispute.won", won, 12),
+    ]);
+    await deliver("payment.dispute.under_review", underReview, 11);
+    const current = await Payment.findById(order._id);
+    assert.equal(current.disputes.length, 1);
+    assert.equal(current.disputes[0].amountPaise, 1000);
+    assert.equal(current.revokedCredits, 15);
+    assert.equal((await User.findById(user._id)).credits, 235);
+
+    const closed = { ...dispute, id: "disp_Closed" };
+    await deliver("payment.dispute.closed", { ...closed, status: "closed", amount_deducted: 0 }, 14);
+    await deliver("payment.dispute.created", closed, 13);
+    assert.equal((await User.findById(user._id)).credits, 235);
+  });
+
+  test("caps combined refunds and disputes and waits for the refund before releasing a dispute deduction", async () => {
+    const { user, order, payment, deliver } = await reversalCheckout();
+    const lost = { id: "disp_Lost", amount: 10_000, status: "lost", amount_deducted: 10_000 };
+    const open = { id: "disp_Open", amount: 4000, status: "open", amount_deducted: 4000 };
+    await deliver("payment.dispute.lost", lost, 10);
+    await deliver("payment.dispute.created", open, 11);
+    assert.equal((await User.findById(user._id)).credits, 100);
+    payment.amount_refunded = 4000;
+    await deliver("payment.dispute.closed", { ...open, status: "closed", amount_deducted: 0 }, 12);
+    await deliver("refund.processed", { id: "rfnd_Overlap", status: "processed", amount: 4000 }, 13);
+    assert.equal((await Payment.findById(order._id)).revokedCredits, 150);
+    assert.equal((await User.findById(user._id)).credits, 100);
+
+    const other = await reversalCheckout();
+    await other.deliver("payment.dispute.created", open, 11);
+    other.payment.amount_refunded = 4000;
+    await other.deliver("payment.dispute.closed", { ...open, status: "closed", amount_deducted: 0 }, 12);
+    assert.equal((await User.findById(other.user._id)).credits, 190);
+    await other.deliver("refund.processed", { id: "rfnd_Overlap", status: "processed", amount: 4000 }, 13);
+    assert.equal((await User.findById(other.user._id)).credits, 190);
+  });
+
+  test("books only net credits when partial refunds arrive before capture, even out of order", async () => {
+    const { user, order, payment, deliver } = await reversalCheckout({ paid: false });
+    payment.amount_refunded = 4000;
+    await deliver("refund.processed", { id: "rfnd_Later", status: "processed", amount: 1000 }, 11);
+    assert.equal((await Payment.findById(order._id)).status, "created");
+    assert.equal((await User.findById(user._id)).credits, 100);
+    await assert.rejects(fulfillPayment(order, { ...payment, amount_refunded: 0 }), { status: 409 });
+    await deliver("refund.processed", { id: "rfnd_Earlier", status: "processed", amount: 3000 }, 10);
+    await deliver("payment.captured", payment);
+    assert.equal((await Payment.findById(order._id)).active, false);
+    assert.equal((await User.findById(user._id)).credits, 190);
+  });
+
+  test("recovers checkout when the remaining pending refund fails", async () => {
+    const { user, order, payment, deliver } = await reversalCheckout({ paid: false });
+    payment.amount_refunded = 4000;
+    await deliver("refund.processed", { id: "rfnd_Done", status: "processed", amount: 1000 });
+    assert.equal((await User.findById(user._id)).credits, 100);
+    payment.amount_refunded = 1000;
+    await deliver("refund.failed", { id: "rfnd_Failed", status: "failed", amount: 3000 });
+    assert.equal((await Payment.findById(order._id)).status, "paid");
+    assert.equal((await User.findById(user._id)).credits, 235);
+  });
+
+  test("does not book a refunded authorization and a full pre-capture reversal cannot award credits", async () => {
+    const { user, order, payment, deliver } = await reversalCheckout({ paid: false });
+    const refund = { id: "rfnd_Full", status: "processed", amount: 10_000 };
+    Object.assign(payment, { status: "authorized", amount_refunded: 0, captured: false });
+    await assert.rejects(deliver("refund.processed", refund), { status: 409 });
+    Object.assign(payment, { status: "refunded", amount_refunded: 10_000 });
+    await deliver("refund.processed", refund);
+    assert.equal((await Payment.findById(order._id)).razorpayPaymentId, undefined);
+    payment.captured = true;
+    await Promise.all([
+      deliver("refund.processed", refund),
+      fulfillPayment(order, { ...payment, status: "captured", amount_refunded: 0 }),
+    ]);
+    await deliver("order.paid", payment);
+    const current = await Payment.findById(order._id);
+    assert.equal(current.active, false);
+    assert.equal(current.revokedCredits, 150);
+    assert.equal((await User.findById(user._id)).credits, 100);
+  });
+
+  test("carries spent credits as debt, blocks new interview spending and repays debt with purchases", async () => {
+    const { user, order, payment, deliver } = await reversalCheckout({ credits: 0 });
+    const interviews = [];
+    for (let index = 0; index < 3; index++) {
+      interviews.push(await startInterview({
+        userId: user._id, requestId: randomUUID(), role: "Developer", experience: "2", mode: "HR",
+        generate: async () => questions,
+      }));
+    }
+    Object.assign(payment, { status: "refunded", amount_refunded: 10_000 });
+    const refund = { id: "rfnd_Spent", status: "processed", amount: 10_000 };
+    const next = await newOrder(user._id);
+    next.razorpayOrderId = "order_" + next.id;
+    await next.save();
+    await Promise.all([
+      deliver("refund.processed", refund),
+      fulfillPayment(next, { ...captured(next), id: "pay_" + next.id }),
+      deliver("refund.processed", refund),
+    ]);
+    const account = await User.findById(user._id);
+    assert.equal(account.credits, 0);
+    assert.equal(account.creditDebt, 0);
+    assert.equal((await Payment.findById(order._id)).revokedCredits, 150);
+    assert.equal(await Interview.countDocuments({ _id: { $in: interviews.map(({ interviewId }) => interviewId) } }), 3);
+
+    const nextPayment = { ...captured(next), id: "pay_" + next.id, amount_refunded: 4000 };
+    Object.assign(payment, nextPayment);
+    await deliver("refund.processed", { id: "rfnd_Next", status: "processed", amount: 4000 });
+    assert.equal((await User.findById(user._id)).creditDebt, 60);
+    await assert.rejects(startInterview({
+      userId: user._id, requestId: randomUUID(), role: "Developer", experience: "2", mode: "HR",
+      generate: async () => assert.fail("No spendable credits"),
+    }), { status: 409 });
+
+    const refill = await newOrder(user._id);
+    refill.razorpayOrderId = "order_" + refill.id;
+    await refill.save();
+    const reloaded = await fulfillPayment(refill, { ...captured(refill), id: "pay_" + refill.id });
+    assert.equal(reloaded.creditDebt, 0);
+    assert.equal(reloaded.credits, 90);
+  });
+
+  test("restores a won dispute from credit debt before restoring spendable credits", async () => {
+    const { user, deliver } = await reversalCheckout({ credits: 0 });
+    await startInterview({
+      userId: user._id, requestId: randomUUID(), role: "Developer", experience: "2", mode: "HR",
+      generate: async () => questions,
+    });
+    const dispute = { id: "disp_Won", amount: 10_000, status: "open", amount_deducted: 10_000 };
+    await deliver("payment.dispute.created", dispute, 10);
+    let account = await User.findById(user._id);
+    assert.equal(account.credits, 0);
+    assert.equal(account.creditDebt, 50);
+    await deliver("payment.dispute.won", { ...dispute, status: "won", amount_deducted: 0 }, 11);
+    account = await User.findById(user._id);
+    assert.equal(account.creditDebt, 0);
+    assert.equal(account.credits, 100);
+  });
+
+  test("rejects untrusted or mismatched reversals and changes only the booked payment owner", async () => {
+    const { user, order, payment, deliver } = await reversalCheckout();
+    const stranger = await newUser();
+    const refund = { id: "rfnd_Valid", status: "processed", amount: 1000 };
+    payment.amount_refunded = 1000;
+    await assert.rejects(deliver("refund.processed", refund, undefined, false), { status: 400 });
+    await assert.rejects(deliver("refund.processed", { ...refund, amount: -1 }), { status: 400 });
+    await assert.rejects(deliver("refund.processed", { ...refund, currency: "USD" }), { status: 409 });
+    await assert.rejects(deliver("refund.processed", { ...refund, payment_id: "pay_Unknown" }), { status: 502 });
+    payment.order_id = null;
+    await deliver("refund.processed", refund);
+    payment.order_id = "invalid";
+    await assert.rejects(deliver("refund.processed", refund), { status: 502 });
+    payment.order_id = order.razorpayOrderId;
+    payment.id = "pay_OtherAttempt";
+    await deliver("refund.processed", refund);
+    assert.equal((await User.findById(user._id)).credits, 250);
+    payment.id = "pay_" + order.id;
+    await deliver("refund.processed", refund);
+    assert.equal((await User.findById(user._id)).credits, 235);
+    assert.equal((await User.findById(stranger._id)).credits, 100);
+  });
+
+  test("keeps undocumented legacy credit awards out of automatic reconciliation", async () => {
+    const { user, order, payment, deliver } = await reversalCheckout();
+    await Payment.collection.updateOne({ _id: order._id }, { $unset: { requestId: "" } });
+    payment.amount_refunded = 1000;
+    await deliver("refund.processed", { id: "rfnd_Legacy", status: "processed", amount: 1000 });
+    assert.equal((await Payment.findById(order._id)).refunds.length, 0);
+    assert.equal((await User.findById(user._id)).credits, 250);
+  });
+
+  test("rolls back a reversal when the account is missing and reconciles it on retry", async () => {
+    const { user, order, payment, deliver } = await reversalCheckout();
+    await User.deleteOne({ _id: user._id });
+    payment.amount_refunded = 1000;
+    const refund = { id: "rfnd_Retry", status: "processed", amount: 1000 };
+    await assert.rejects(deliver("refund.processed", refund), { status: 409 });
+    assert.equal((await Payment.findById(order._id)).refunds.length, 0);
+    await User.create({ _id: user._id, name: user.name, email: user.email, credits: 250 });
+    await deliver("refund.processed", refund);
+    assert.equal((await User.findById(user._id)).credits, 235);
   });
 
   test("serializes interview debits and reuses the result after a lost response", async () => {

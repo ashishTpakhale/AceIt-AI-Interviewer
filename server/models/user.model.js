@@ -16,6 +16,11 @@ const userSchema = new mongoose.Schema({
     credits:{
         type:Number,
         default:100
+    },
+    creditDebt:{
+        type:Number,
+        default:0,
+        min:0
     }
 
 }, {timestamps:true})

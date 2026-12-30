@@ -3,6 +3,7 @@ import User from "../models/user.model.js";
 import razorpay from "../services/razorpay.service.js";
 import { publicUser } from "../services/accounts.js";
 import { HttpError } from "../middlewares/errors.js";
+import { reconcilePaymentReversal } from "../services/paymentReversals.js";
 import {
   checkoutOrder, fulfillPayment, plans, provisionOrder, reserveOrder,
   validOrderId, validPaymentId, validRequestId, verifySignature,
@@ -72,6 +73,7 @@ export function paymentHandlers(provider = razorpay) {
       } catch {
         throw new HttpError(400, "Invalid webhook body.");
       }
+      if (await reconcilePaymentReversal(event, provider)) return res.sendStatus(204);
       if (!["payment.captured", "order.paid"].includes(event?.event)) return res.sendStatus(204);
       const summary = event.payload?.payment?.entity;
       if (!validOrderId(summary?.order_id) || !validPaymentId(summary?.id)) {

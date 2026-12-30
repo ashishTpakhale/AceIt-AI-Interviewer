@@ -85,9 +85,25 @@ export async function provisionOrder(payment, provider) {
   }
 }
 
+export function paymentMatchesOrder(order, payment) {
+  return payment.order_id === order.razorpayOrderId && validPaymentId(payment.id) &&
+    payment.amount === order.amountPaise && payment.currency === order.currency;
+}
+
+export async function adjustPaymentCredits(userId, delta, session) {
+  const user = await User.findById(userId).session(session).select("name email credits creditDebt");
+  if (!user) throw new HttpError(409, "The payment account requires reconciliation.");
+  if (delta !== 0) {
+    const balance = user.credits - (user.creditDebt || 0) + delta;
+    user.credits = Math.max(0, balance);
+    user.creditDebt = Math.max(0, -balance);
+    await user.save({ session, validateModifiedOnly: true });
+  }
+  return user;
+}
+
 export async function fulfillPayment(order, payment) {
-  if (payment.order_id !== order.razorpayOrderId || !validPaymentId(payment.id) ||
-      payment.amount !== order.amountPaise || payment.currency !== order.currency) {
+  if (!paymentMatchesOrder(order, payment)) {
     throw new HttpError(409, "Payment details do not match this order.");
   }
   if (payment.status !== "captured" || payment.amount_refunded !== 0) {
@@ -95,20 +111,14 @@ export async function fulfillPayment(order, payment) {
   }
   return mongoose.connection.transaction(async (session) => {
     const updated = await Payment.findOneAndUpdate(
-      { _id: order._id, userId: order.userId, requestId: order.requestId, active: true, status: "created" },
+      { _id: order._id, userId: order.userId, requestId: order.requestId, active: true, status: "created",
+        razorpayPaymentId: null },
       { $set: { status: "paid", active: false, razorpayPaymentId: payment.id, paidAt: new Date() } },
       { session, returnDocument: "after" },
     );
-    if (updated) {
-      const user = await User.findByIdAndUpdate(order.userId, { $inc: { credits: updated.credits } },
-        { session, returnDocument: "after" }).select("name email credits");
-      if (!user) throw new HttpError(409, "The payment account requires reconciliation.");
-      return user;
-    }
+    if (updated) return adjustPaymentCredits(order.userId, updated.credits, session);
     const existing = await Payment.findOne({ _id: order._id, status: "paid", razorpayPaymentId: payment.id }).session(session);
     if (!existing) throw new HttpError(409, "This payment requires reconciliation.");
-    const user = await User.findById(order.userId).session(session).select("name email credits");
-    if (!user) throw new HttpError(409, "The payment account requires reconciliation.");
-    return user;
+    return adjustPaymentCredits(order.userId, 0, session);
   });
 }

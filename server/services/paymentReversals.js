@@ -1,0 +1,116 @@
+import mongoose from "mongoose";
+import Payment from "../models/payment.model.js";
+import { HttpError } from "../middlewares/errors.js";
+import { adjustPaymentCredits, paymentMatchesOrder, validOrderId, validPaymentId } from "./payments.js";
+
+const disputeStatuses = new Map([
+  ["payment.dispute.created", "open"],
+  ["payment.dispute.action_required", "open"],
+  ["payment.dispute.under_review", "under_review"],
+  ["payment.dispute.won", "won"],
+  ["payment.dispute.lost", "lost"],
+  ["payment.dispute.closed", "closed"],
+]);
+const resolvedDisputes = new Set(["won", "lost", "closed"]);
+const validAmount = (amount) => Number.isSafeInteger(amount) && amount >= 0;
+
+export async function reconcilePaymentReversal(event, provider) {
+  const refund = event?.event === "refund.processed" || event?.event === "refund.failed";
+  const status = disputeStatuses.get(event?.event);
+  if (!refund && !status) return false;
+
+  const entity = event.payload?.[refund ? "refund" : "dispute"]?.entity;
+  const idPattern = refund ? /^rfnd_[A-Za-z0-9]{1,64}$/ : /^disp_[A-Za-z0-9]{1,64}$/;
+  const expectedStatus = refund ? event.event.slice("refund.".length) : status;
+  if (typeof entity?.id !== "string" || !idPattern.test(entity.id) || !validPaymentId(entity.payment_id) ||
+      entity.status !== expectedStatus || !validAmount(entity.amount) || entity.amount === 0 ||
+      (!refund && (!validAmount(event.created_at) || !validAmount(entity.amount_deducted) ||
+        entity.amount_deducted > entity.amount))) {
+    throw new HttpError(400, "Invalid payment reversal details.");
+  }
+
+  const payment = await provider.fetchPayment(entity.payment_id);
+  if (payment?.id !== entity.payment_id) throw new HttpError(502, "Unable to verify this payment.");
+  if (payment.order_id === null) return true;
+  if (!validOrderId(payment.order_id)) throw new HttpError(502, "Unable to verify this payment.");
+  const order = await Payment.findOne({ razorpayOrderId: payment.order_id, requestId: { $type: "string" } });
+  if (!order || (order.razorpayPaymentId && order.razorpayPaymentId !== payment.id)) return true;
+
+  if (!paymentMatchesOrder(order, payment) || entity.currency !== order.currency || entity.amount > order.amountPaise ||
+      (!refund && entity.base_currency != null && entity.base_currency !== order.currency) ||
+      !validAmount(payment.amount_refunded) || payment.amount_refunded > order.amountPaise) {
+    throw new HttpError(409, "Payment reversal does not match this order.");
+  }
+
+  if (order.status !== "paid" && payment.status === "refunded" && payment.captured === false) {
+    // A refunded authorization can belong to an order that still has another payable attempt.
+    return true;
+  }
+  if ((payment.status !== "captured" && payment.status !== "refunded") ||
+      (order.status !== "paid" && payment.captured !== true)) {
+    throw new HttpError(409, "Payment reversal requires reconciliation.");
+  }
+
+  await mongoose.connection.transaction(async (session) => {
+    const current = await Payment.findById(order._id).session(session);
+    if (!current || (current.razorpayPaymentId && current.razorpayPaymentId !== payment.id)) return;
+    const wasPaid = current.status === "paid";
+    if (!wasPaid && (current.status !== "created" || !current.active)) return;
+
+    if (!refund) {
+      applyDispute(current, {
+        id: entity.id, amountPaise: entity.amount_deducted, eventTime: event.created_at,
+        resolved: resolvedDisputes.has(status),
+      });
+    } else if (expectedStatus === "processed") {
+      const recorded = current.refunds.find(({ id }) => id === entity.id);
+      if (recorded && recorded.amountPaise !== entity.amount) {
+        throw new HttpError(409, "Payment reversal requires reconciliation.");
+      }
+      if (!recorded) current.refunds.push({ id: entity.id, amountPaise: entity.amount });
+    }
+
+    const refunded = current.refunds.reduce((total, entry) => total + entry.amountPaise, 0);
+    if (refunded > current.amountPaise) throw new HttpError(409, "Payment reversal requires reconciliation.");
+    const disputed = current.disputes.reduce((total, entry) => total + entry.amountPaise, 0);
+    const reversed = Math.min(current.amountPaise, refunded + disputed);
+    const revoked = Math.floor(current.credits * reversed / current.amountPaise);
+
+    // Razorpay reports pending refunds in the aggregate. Book only processed refunds, and
+    // postpone a new award or release until we can account for the full reported amount.
+    const requiredRefunds = payment.status === "refunded" ? current.amountPaise : payment.amount_refunded;
+    const refundsAccountedFor = refunded >= requiredRefunds;
+    const previouslyRevoked = current.revokedCredits ?? 0;
+    if (!wasPaid && expectedStatus === "failed" && !current.razorpayPaymentId) return;
+
+    current.razorpayPaymentId = payment.id;
+    if (wasPaid) {
+      current.revokedCredits = refundsAccountedFor ? revoked : Math.max(previouslyRevoked, revoked);
+      const delta = previouslyRevoked - current.revokedCredits;
+      if (delta !== 0) await adjustPaymentCredits(current.userId, delta, session);
+    } else if (refundsAccountedFor) {
+      current.status = "paid";
+      current.active = false;
+      current.paidAt = new Date();
+      current.revokedCredits = revoked;
+      await adjustPaymentCredits(current.userId, current.credits - revoked, session);
+    }
+    if (current.isModified()) await current.save({ session });
+  });
+  return true;
+}
+
+function applyDispute(order, update) {
+  const index = order.disputes.findIndex(({ id }) => id === update.id);
+  if (index === -1) {
+    order.disputes.push(update);
+    return;
+  }
+  const previous = order.disputes[index];
+  if (update.eventTime < previous.eventTime) return;
+  if (update.eventTime === previous.eventTime) {
+    // Final outcomes win timestamp ties. Otherwise keep the larger reported deduction.
+    if (previous.resolved !== update.resolved ? previous.resolved : update.amountPaise <= previous.amountPaise) return;
+  }
+  order.disputes.splice(index, 1, update);
+}
