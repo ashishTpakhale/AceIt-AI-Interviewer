@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import mongoose from "mongoose";
 import { createApp } from "./app.js";
-import connectDb from "./config/connectDb.js";
+import connectDb, { MongoStartupError } from "./config/connectDb.js";
 import { readConfig } from "./config/runtime.js";
 import { validateFirebaseServiceAccount } from "./services/firebase.service.js";
 
@@ -73,9 +73,9 @@ async function start() {
     ready = true;
     server.listen(config.port, config.production ? "0.0.0.0" : undefined,
       () => console.log(`AceIt listening on port ${config.port}.`));
-  } catch {
+  } catch (error) {
     if (!stopping) {
-      console.error("MongoDB startup checks failed. Check connectivity, transaction support, and indexes.");
+      console.error(error instanceof MongoStartupError ? error.message : "AceIt startup failed.");
       process.exitCode = 1;
       shutdown();
     }

@@ -95,6 +95,15 @@ Reconciliation rounds the cumulative proportional deduction down to a whole cred
 
 ## Staging verification
 
+If a Blueprint sync shows a created web service followed by a failed deploy, open the failed deploy's logs. A successful build followed by a MongoDB startup error means the failure occurred during application startup. Match the startup message to the next check:
+
+| Startup message | Check |
+|---|---|
+| Connection failed | Confirm the Atlas cluster is active. Copy all ranges from Render **Connect → Outbound** into the Atlas project's **Security → Database & Network Access → IP Access List**. |
+| Invalid connection URI, DNS lookup failed, or authentication failed | In Atlas use **Cluster → Connect → Drivers**. Check the database user and percent-encoded password in Render **Environment → MONGODB_URL**. Use the Atlas SRV hostname and an explicit application database. |
+| Topology check failed or transactions are unsupported | Confirm the URI points to the intended Atlas replica set or sharded cluster. |
+| Index setup denied or duplicate values found | Confirm the Atlas database user has `readWrite` on the application database. For duplicate values, review the affected staging records before retrying. |
+
 After the manual staging deploy, open `/readyz`, reload `/history` or `/report/<id>` directly, and check that `/api/payment/plans` returns JSON. Sign in with a staging Google account and confirm a Secure, HttpOnly, SameSite=Lax cookie, a working popup, and an authenticated session after reload. Verify per-client rate limits from separate connections through the chosen hostname. Use sample PDFs and check successful analysis, rejection of oversized or non-PDF uploads, and memory usage under contention. Complete a test checkout and replay the captured webhook, then verify the balance changes once. Check the browser console for blocked Firebase or Razorpay requests under the production content security policy. Use a staging AI key to verify follow-up quality and provider limits.
 
 Run `render blueprints validate render.yaml`, `npm test` in each app, `npm run lint` and `npm run build` in the client, and `npm audit` in both apps. For server transaction tests, set `TEST_MONGODB_URL` to a disposable replica set on `127.0.0.1`. Each run creates and removes its own randomly named test database.
