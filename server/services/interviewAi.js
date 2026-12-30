@@ -2,78 +2,135 @@ import { HttpError } from "../middlewares/errors.js";
 import { askAi } from "./openRouter.service.js";
 import { interviewPlan, introductionQuestion, profileLimits } from "./interviewPlan.js";
 
+const resumeLimits = { ...profileLimits, role: 160, experience: 80, projects: 8, skills: 15, skill: 120 };
+const nonBlankPattern = /\S/;
+const questionMinLength = 10;
+const questionMaxLength = 350;
+const questionPattern = /^[^?\u0000-\u001f\u007f]+\?$/;
+
 function jsonObject(properties) {
   return { type: "object", properties, required: Object.keys(properties), additionalProperties: false };
+}
+
+function textSchema(maxLength, description, allowEmpty = false) {
+  return { type: "string", maxLength, description, ...(!allowEmpty && { pattern: nonBlankPattern.source }) };
 }
 
 const resumeResponseSchema = {
   name: "resume_details",
   schema: jsonObject({
-    role: { type: "string", description: "The stated job role, at most 160 characters. Empty if unstated." },
-    experience: { type: "string", description: "The stated experience level, at most 80 characters. Empty if unstated." },
-    skills: { type: "array", maxItems: 15, items: { type: "string", description: "A stated skill, at most 120 characters." } },
+    role: textSchema(resumeLimits.role, "The stated job role. Empty if unstated.", true),
+    experience: textSchema(resumeLimits.experience, "The stated experience level. Empty if unstated.", true),
+    skills: { type: "array", maxItems: resumeLimits.skills, items: textSchema(resumeLimits.skill, "A stated skill.") },
     projects: {
-      type: "array", maxItems: 8, items: jsonObject({
-        name: { type: "string", description: `A stated project name, at most ${profileLimits.projectName} characters.` },
+      type: "array", maxItems: resumeLimits.projects, items: jsonObject({
+        name: textSchema(resumeLimits.projectName, "A stated project name."),
         techStack: {
-          type: "array", maxItems: profileLimits.techStack,
-          items: { type: "string", description: `A stated technology, at most ${profileLimits.technology} characters.` },
+          type: "array", maxItems: resumeLimits.techStack,
+          items: textSchema(resumeLimits.technology, "A stated technology."),
         },
-        contribution: {
-          type: "string", description: `The candidate's stated contribution, at most ${profileLimits.contribution} characters. Empty if unstated.`,
-        },
+        contribution: textSchema(resumeLimits.contribution, "The candidate's stated contribution. Empty if unstated.", true),
       }),
     },
   }),
 };
 
-function parseJson(content) {
+const setupErrors = {
+  resume: "The AI service returned invalid resume details. Please retry.",
+  questions: "The AI could not generate a complete set of questions. Please retry.",
+};
+
+function rejectSetup(operation, issue, message = setupErrors[operation]) {
+  console.warn("AI setup response rejected", { operation, ...issue });
+  throw new HttpError(502, message);
+}
+
+function parseJson(content, operation) {
   try {
     return JSON.parse(content.replace(/^\s*```(?:json)?\s*([\s\S]*?)\s*```\s*$/i, "$1"));
   } catch {
-    throw new HttpError(502, "The AI service returned an invalid response. Please retry.");
+    const message = "The AI service returned an invalid response. Please retry.";
+    if (operation) rejectSetup(operation, { reason: "invalid_json" }, message);
+    throw new HttpError(502, message);
   }
 }
 
 function boundedText(value, max, allowEmpty = false) {
-  return typeof value === "string" && value.length <= max && (allowEmpty || Boolean(value.trim()));
+  return !textIssue(value, max, allowEmpty);
 }
 
-function textList(value, maxItems, maxItemLength) {
-  return Array.isArray(value) && value.length <= maxItems &&
-    value.every((item) => boundedText(item, maxItemLength));
+function textIssue(value, maxLength, allowEmpty = false) {
+  if (typeof value !== "string") return "invalid_type";
+  if (value.length > maxLength) return "too_long";
+  return !allowEmpty && !nonBlankPattern.test(value) ? "blank" : null;
 }
 
-export function interviewProfile({ projects, skills }, allowProjectNames = false) {
-  if (!Array.isArray(projects) || projects.length > profileLimits.projects ||
-      !textList(skills, profileLimits.skills, profileLimits.skill)) return null;
-  const structured = [];
-  for (const project of projects) {
-    if (allowProjectNames && boundedText(project, profileLimits.projectName)) {
-      structured.push({ name: project.trim(), techStack: [], contribution: "" });
-      continue;
-    }
-    if (!project || typeof project !== "object" || Array.isArray(project) ||
-        !boundedText(project.name, profileLimits.projectName) ||
-        !textList(project.techStack, profileLimits.techStack, profileLimits.technology) ||
-        !boundedText(project.contribution, profileLimits.contribution, true)) return null;
-    structured.push({
-      name: project.name.trim(),
-      techStack: project.techStack.map((technology) => technology.trim()),
-      contribution: project.contribution.trim(),
-    });
+function arrayIssue(value, maxItems) {
+  if (!Array.isArray(value)) return "invalid_type";
+  return value.length > maxItems ? "too_many_items" : null;
+}
+
+function textListIssue(value, maxItems, maxItemLength) {
+  const arrayReason = arrayIssue(value, maxItems);
+  if (arrayReason) return { reason: arrayReason };
+  for (const [index, item] of value.entries()) {
+    const reason = textIssue(item, maxItemLength);
+    if (reason) return { reason, itemIndex: index + 1 };
   }
-  return { projects: structured, skills: skills.map((skill) => skill.trim()) };
+  return null;
+}
+
+function profileIssue({ projects, skills }, limits, allowProjectNames = false) {
+  const skillsIssue = textListIssue(skills, limits.skills, limits.skill);
+  if (skillsIssue) return { field: "skills", ...skillsIssue };
+  const projectsReason = arrayIssue(projects, limits.projects);
+  if (projectsReason) return { field: "projects", reason: projectsReason };
+  for (const [index, project] of projects.entries()) {
+    if (allowProjectNames && boundedText(project, limits.projectName)) continue;
+    const projectIndex = index + 1;
+    if (!project || typeof project !== "object" || Array.isArray(project)) {
+      return { field: "projects", projectIndex, reason: "invalid_type" };
+    }
+    const nameReason = textIssue(project.name, limits.projectName);
+    if (nameReason) return { field: "projects.name", projectIndex, reason: nameReason };
+    const stackIssue = textListIssue(project.techStack, limits.techStack, limits.technology);
+    if (stackIssue) return { field: "projects.techStack", projectIndex, ...stackIssue };
+    const contributionReason = textIssue(project.contribution, limits.contribution, true);
+    if (contributionReason) return { field: "projects.contribution", projectIndex, reason: contributionReason };
+  }
+  return null;
+}
+
+function trimmedProfile({ projects, skills }) {
+  return {
+    projects: projects.map((project) => typeof project === "string"
+      ? { name: project.trim(), techStack: [], contribution: "" }
+      : {
+        name: project.name.trim(),
+        techStack: project.techStack.map((item) => item.trim()),
+        contribution: project.contribution.trim(),
+      }),
+    skills: skills.map((skill) => skill.trim()),
+  };
+}
+
+export function interviewProfile(value, allowProjectNames = false) {
+  if (profileIssue(value, profileLimits, allowProjectNames)) return null;
+  return trimmedProfile(value);
 }
 
 export function resumeDetails(content) {
-  const value = parseJson(content);
-  const profile = value && interviewProfile(value);
-  if (!value || !boundedText(value.role, 160, true) || !boundedText(value.experience, 80, true) ||
-      !profile || profile.projects.length > 15 || !textList(profile.skills, 15, 120)) {
-    throw new HttpError(502, "The AI service returned invalid resume details. Please retry.");
+  const value = parseJson(content, "resume");
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    rejectSetup("resume", { field: "profile", reason: "invalid_type" });
   }
-  return { role: value.role.trim(), experience: value.experience.trim(), ...profile };
+  for (const field of ["role", "experience"]) {
+    const reason = textIssue(value[field], resumeLimits[field], true);
+    if (reason) rejectSetup("resume", { field, reason });
+  }
+  const issue = profileIssue(value, resumeLimits);
+  if (issue) rejectSetup("resume", issue);
+  return { role: value.role.trim(), experience: value.experience.trim(), ...trimmedProfile(value) };
 }
 
 export async function analyzeResumeText(text, signal, requestAi = askAi) {
@@ -123,10 +180,15 @@ const wordTokens = (text) => text.normalize("NFKC").toLowerCase().match(/[\p{L}\
 const commonWords = new Set("a an and are as at can could did do for from had has have how i in is it of on or that the their this to use was were what when where which who why will with would you your".split(" "));
 const genericEvidence = new Set([...commonWords, "project", "projects", "work", "team", "thing", "experience", "technology", "feature", "problem"]);
 
-function questionText(value) {
-  if (!boundedText(value, 350) || /[\x00-\x1f\x7f]/.test(value)) return null;
+function questionIssue(value) {
+  const reason = textIssue(value, questionMaxLength);
+  if (reason) return reason;
   const text = value.trim();
-  return text.length >= 10 && /^[^?]+\?$/.test(text) && !/^(?:\d+[.)]|[-*#>]\s|```)/.test(text) ? text : null;
+  if (text.length < questionMinLength) return "too_short";
+  if (!questionPattern.test(text) || /[\x00-\x1f\x7f]/.test(value) || /^(?:\d+[.)]|[-*#>]\s|```)/.test(text)) {
+    return "question_format";
+  }
+  return null;
 }
 
 function repeatsQuestion(text, other) {
@@ -158,24 +220,32 @@ export async function generateInterviewQuestions(interview, requestAi = askAi) {
     name: "interview_questions",
     schema: jsonObject({ questions: {
       type: "array", minItems: remaining.length, maxItems: remaining.length,
-      items: { type: "string", description: "One distinct question, 10 to 350 characters, with a single question mark at the end. No numbering or line breaks." },
+      items: {
+        type: "string", minLength: questionMinLength, maxLength: questionMaxLength, pattern: questionPattern.source,
+        description: "One distinct question with a single question mark at the end. Do not number or repeat questions, including the fixed introduction.",
+      },
     } }),
   };
   const content = await requestAi([
-    { role: "system", content: `${candidateData} Generate exactly ${remaining.length} personalized fallback questions, in the supplied slot order. The fixed first question has already been set. The introduction is unavailable, so its follow-up must invite a specific claim or example without assuming one. Use the role and experience level when no resume details are available. ${questionStyle} Return only JSON as an object with a "questions" array of strings.` },
+    { role: "system", content: `${candidateData} Generate exactly ${remaining.length} personalized fallback questions, in the supplied slot order. The fixed first question has already been set. The introduction is unavailable, so its follow-up must invite a specific claim or example without assuming one. Use the role and experience level when no resume details are available. If a slot refers to a project or technology that is not stated, ask for an example or use a role-appropriate hypothetical. ${questionStyle} Give each slot a distinct focus, with no rephrased duplicates. Return only JSON as an object with a "questions" array of strings.` },
     { role: "user", content: JSON.stringify({
       candidate: candidateProfile(interview), fixedIntroduction: introductionQuestion, slots: remaining,
     }) },
   ], { maxTokens: 1100, responseSchema });
-  const value = parseJson(content);
+  const value = parseJson(content, "questions");
   if (!Array.isArray(value?.questions) || value.questions.length !== remaining.length) {
-    throw new HttpError(502, "The AI could not generate a complete set of questions. Please retry.");
+    rejectSetup("questions", { field: "questions", reason: "question_count", expected: remaining.length,
+      received: Array.isArray(value?.questions) ? value.questions.length : null });
   }
   const questions = [introductionQuestion];
   for (const valueQuestion of value.questions) {
-    const question = questionText(valueQuestion);
-    if (!question || questions.some((previous) => repeatsQuestion(question, previous))) {
-      throw new HttpError(502, "The AI could not generate a complete set of questions. Please retry.");
+    const questionNumber = questions.length + 1;
+    const reason = questionIssue(valueQuestion);
+    if (reason) rejectSetup("questions", { questionNumber, reason });
+    const question = valueQuestion.trim();
+    const duplicate = questions.findIndex((previous) => repeatsQuestion(question, previous));
+    if (duplicate !== -1) {
+      rejectSetup("questions", { questionNumber, reason: "duplicate_question", matchesQuestion: duplicate + 1 });
     }
     questions.push(question);
   }
@@ -215,9 +285,9 @@ export async function gradeAnswer(question, answer, context, requestAi = askAi) 
 
 export function adaptiveQuestion(result, answer, context, questions) {
   if (!context) return null;
-  const text = questionText(result.nextQuestion);
-  if (!text || !boundedText(result.nextQuestionEvidence, 120) ||
-      questions.some(({ question }) => repeatsQuestion(text, question))) return null;
+  if (questionIssue(result.nextQuestion) || !boundedText(result.nextQuestionEvidence, 120)) return null;
+  const text = result.nextQuestion.trim();
+  if (questions.some(({ question }) => repeatsQuestion(text, question))) return null;
   const tokens = wordTokens(result.nextQuestionEvidence);
   if (!tokens.some((word) => !genericEvidence.has(word))) return null;
   const phrase = ` ${tokens.join(" ")} `;

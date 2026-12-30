@@ -23,13 +23,42 @@ test("requests a structured resume profile and still validates the provider resp
     assert.equal(options.maxTokens, 1800);
     const schema = options.responseSchema.schema;
     assert.deepEqual(schema.required, ["role", "experience", "skills", "projects"]);
+    assert.equal(schema.properties.role.maxLength, 160);
+    assert.equal(schema.properties.experience.maxLength, 80);
+    assert.equal(schema.properties.skills.maxItems, 15);
+    assert.equal(schema.properties.skills.items.maxLength, 120);
+    assert.equal(new RegExp(schema.properties.skills.items.pattern).test("  "), false);
     assert.equal(schema.properties.projects.maxItems, 8);
     assert.deepEqual(schema.properties.projects.items.required, ["name", "techStack", "contribution"]);
+    const project = schema.properties.projects.items.properties;
+    assert.equal(project.name.maxLength, 200);
+    assert.equal(project.techStack.maxItems, 8);
+    assert.equal(project.techStack.items.maxLength, 60);
+    assert.equal(project.contribution.maxLength, 200);
     return JSON.stringify(expected);
   });
   assert.deepEqual(result, expected);
   await assert.rejects(analyzeResumeText(text, signal, async () => JSON.stringify({ ...expected, experience: 0 })),
     { status: 502 });
+});
+
+test("resume rejections identify the invalid field or index without logging provider content", (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const marker = "private synthetic provider content";
+  const profile = { role: "Developer", experience: "0", projects, skills: ["SQL"] };
+  assert.equal(resumeDetails(JSON.stringify({ ...profile, projects: Array(8).fill(projects[0]) })).projects.length, 8);
+  for (const [output, details] of [
+    ["{" + marker, { reason: "invalid_json" }],
+    [JSON.stringify({ ...profile, skills: ["SQL", " "] }), { field: "skills", itemIndex: 2, reason: "blank" }],
+    [JSON.stringify({ ...profile, projects: [{ ...projects[0], contribution: marker.repeat(10) }] }),
+      { field: "projects.contribution", projectIndex: 1, reason: "too_long" }],
+    [JSON.stringify({ ...profile, projects: Array(9).fill(projects[0]) }), { field: "projects", reason: "too_many_items" }],
+  ]) {
+    assert.throws(() => resumeDetails(output), { status: 502 });
+    assert.deepEqual(warn.mock.calls.at(-1).arguments,
+      ["AI setup response rejected", { operation: "resume", ...details }]);
+  }
+  assert.doesNotMatch(JSON.stringify(warn.mock.calls.map((call) => call.arguments)), /private synthetic/);
 });
 
 test("validates structured resume projects and normalizes legacy name-only setup requests", () => {
@@ -66,6 +95,12 @@ test("generates ten questions with the fixed introduction, slot metadata and per
     const { questions } = options.responseSchema.schema.properties;
     assert.equal(questions.minItems, 9);
     assert.equal(questions.maxItems, 9);
+    assert.equal(questions.items.minLength, 10);
+    assert.equal(questions.items.maxLength, 350);
+    const format = new RegExp(questions.items.pattern);
+    assert.equal(format.test(fallback[0]), true);
+    assert.equal(format.test("What failed? What did you change?"), false);
+    assert.equal(format.test("What failed\nand how did you fix it?"), false);
     return JSON.stringify({ questions: fallback });
   });
   assert.equal(calls, 1);
@@ -79,6 +114,23 @@ test("generates ten questions with the fixed introduction, slot metadata and per
     [fallback[0].toUpperCase(), ...fallback.slice(0, 8)], [42, ...fallback.slice(1)]]) {
     await assert.rejects(generateInterviewQuestions(technical, async () => JSON.stringify({ questions: invalid })), { status: 502 });
   }
+});
+
+test("question rejections distinguish counts, malformed questions, and duplicates without logging output", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const marker = "private synthetic provider content";
+  for (const [questions, details] of [
+    [fallback.slice(0, 8), { field: "questions", reason: "question_count", expected: 9, received: 8 }],
+    [[`Which ${marker} mattered? How did you find it?`, ...fallback.slice(1)],
+      { questionNumber: 2, reason: "question_format" }],
+    [[fallback[0], fallback[0].toUpperCase(), ...fallback.slice(2)],
+      { questionNumber: 3, reason: "duplicate_question", matchesQuestion: 2 }],
+  ]) {
+    await assert.rejects(generateInterviewQuestions(technical, async () => JSON.stringify({ questions })), { status: 502 });
+    assert.deepEqual(warn.mock.calls.at(-1).arguments,
+      ["AI setup response rejected", { operation: "questions", ...details }]);
+  }
+  assert.doesNotMatch(JSON.stringify(warn.mock.calls.map((call) => call.arguments)), /private synthetic/);
 });
 
 test("HR without a resume uses the role, experience and behavioral progression", async () => {

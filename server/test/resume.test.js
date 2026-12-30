@@ -83,6 +83,7 @@ test("uses the configured AI provider and turns an upstream timeout into a sanit
 });
 
 test("requests strict structured outputs from both providers and rejects truncated setup replies", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
   const envKeys = ["SARVAM_API_KEY", "SARVAM_MODEL", "OPENROUTER_API_KEY"];
   const original = envKeys.map((key) => [key, process.env[key]]);
   const adapter = axios.defaults.adapter;
@@ -119,4 +120,14 @@ test("requests strict structured outputs from both providers and rejects truncat
   };
   await assert.rejects(askAi(messages, { responseSchema }),
     { status: 502, message: "The AI service returned an incomplete response. Please retry." });
+  assert.deepEqual(warn.mock.calls.at(-1).arguments, ["AI setup provider request failed",
+    { operation: "setup", provider: "sarvam", reason: "truncated_output" }]);
+
+  axios.defaults.adapter = async () => {
+    throw Object.assign(new Error("synthetic secret from provider"), { response: { status: 400 } });
+  };
+  await assert.rejects(askAi(messages, { responseSchema }), { status: 502 });
+  assert.deepEqual(warn.mock.calls.at(-1).arguments, ["AI setup provider request failed",
+    { operation: "setup", provider: "sarvam", reason: "request_failed", status: 400 }]);
+  assert.doesNotMatch(JSON.stringify(warn.mock.calls.map((call) => call.arguments)), /synthetic secret/);
 });

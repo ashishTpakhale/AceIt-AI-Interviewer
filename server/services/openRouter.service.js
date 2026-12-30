@@ -1,6 +1,14 @@
 import axios from "axios";
 import { HttpError } from "../middlewares/errors.js";
 
+function logSetupProviderFailure(responseSchema, isSarvam, reason, status) {
+  if (!responseSchema) return;
+  console.warn("AI setup provider request failed", {
+    operation: responseSchema.name, provider: isSarvam ? "sarvam" : "openrouter", reason,
+    ...(Number.isInteger(status) && { status }),
+  });
+}
+
 export async function askAi(messages, { maxTokens = 700, signal, responseSchema } = {}) {
   const sarvamKey = process.env.SARVAM_API_KEY?.trim();
   const apiKey = sarvamKey || process.env.OPENROUTER_API_KEY?.trim();
@@ -24,14 +32,17 @@ export async function askAi(messages, { maxTokens = 700, signal, responseSchema 
     });
   } catch (error) {
     const timeout = error.code === "ECONNABORTED" || error.code === "ETIMEDOUT";
+    logSetupProviderFailure(responseSchema, isSarvam, timeout ? "timeout" : "request_failed", error.response?.status);
     throw new HttpError(timeout ? 504 : 502, "The AI service could not respond. Please retry.");
   }
   const choice = response.data?.choices?.[0];
   if (responseSchema && choice?.finish_reason === "length") {
+    logSetupProviderFailure(responseSchema, isSarvam, "truncated_output");
     throw new HttpError(502, "The AI service returned an incomplete response. Please retry.");
   }
   const content = choice?.message?.content;
   if (typeof content !== "string" || !content.trim() || content.length > 12_000) {
+    logSetupProviderFailure(responseSchema, isSarvam, "invalid_output");
     throw new HttpError(502, "The AI service returned an invalid response. Please retry.");
   }
   return content.trim();
