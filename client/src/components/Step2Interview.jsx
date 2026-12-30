@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { motion } from 'motion/react'
 import { FaMicrophone, FaMicrophoneSlash } from 'react-icons/fa'
 import { BsArrowRight } from 'react-icons/bs'
+import PageLayout, { PageHeading } from './PageLayout'
 import maleVideo from '../assets/videos/male-ai.mp4'
 import femaleVideo from '../assets/videos/female-ai.mp4'
 import Timer from './Timer'
@@ -168,165 +168,101 @@ function Step2Interview({ interviewData, freshStart, onFinish }) {
   }[micState]
 
   return (
-    <div className='min-h-screen bg-linear-to-br from-emerald-50 via-white to-teal-100 flex items-center justify-center p-4 sm:p-6'>
-      <div className='w-full max-w-350 min-h-[80vh] bg-white rounded-3xl shadow-2xl border border-gray-200 flex flex-col lg:flex-row overflow-hidden'>
-
-        {/* video section */}
-        <div className='w-full lg:w-[35%] bg-white flex flex-col items-center p-6 space-y-6 border-r border-gray-200'>
-          <div className='w-full max-w-md rounded-2xl overflow-hidden shadow-xl'>
-            <video
-              src={videoSource}
-              key={videoSource}
-              ref={videoRef}
-              muted
-              playsInline
-              preload="auto"
-              className="w-full h-auto object-cover"
-            />
+    <PageLayout>
+      <PageHeading title="Practice room" description="Listen to the question, then speak or type your response." />
+      <div className="session-grid">
+        <aside className="session-sidebar">
+          <div className="session-video">
+            <div className="session-video-label">
+              <span>AI interviewer</span>
+              <span className="flex items-center gap-2"><span className="status-dot" aria-hidden="true" />{isAIPlaying ? "Speaking" : "Ready"}</span>
+            </div>
+            <video src={videoSource} key={videoSource} ref={videoRef} muted playsInline preload="auto" aria-hidden="true" />
+            {subtitle && <p className="session-subtitle">{subtitle}</p>}
           </div>
+          <div className="surface session-timer">
+            <Timer timeLeft={timeLeft} totalTime={currentQuestion?.timeLimit || 60} />
+            <div>
+              <p className="font-bold">Time remaining</p>
+              <p className="muted text-sm">{currentQuestion ? `Question ${Math.min(currentIndex + 1, questionCount)} of ${questionCount}` : `${questionCount} questions`}</p>
+            </div>
+          </div>
+        </aside>
 
-          {/* subtitle */}
-          {subtitle && (
-            <div className='w-full max-w-md bg-gray-50 border border-gray-200 rounded-xl p-4 shadow-sm'>
-              <p className='text-gray-700 text-sm sm:text-base font-medium text-center leading-relaxed'>{subtitle}</p>
+        <section className="surface session-answer" aria-label="Interview question and answer">
+          {currentQuestion && (
+            <div className="question-box">
+              <p className="eyebrow">Question {Math.min(currentIndex + 1, questionCount)} of {questionCount}</p>
+              <h2>{currentQuestion.question}</h2>
             </div>
           )}
+          {!currentQuestion && !interviewDone && <p className="muted" role="status">Preparing your question…</p>}
+          {error && <p className="notice notice-error" role="alert">{error}</p>}
 
-
-          {/* timer Area */}
-          <div className='w-full max-w-md bg-white border border-gray-200 rounded-2xl shadow-md p-6 space-y-5'>
-            <div className='flex justify-between items-center'>
-              <span className='text-sm text-gray-500'>
-                Interview Status
-              </span>
-              {isAIPlaying && <span className='text-sm font-semibold text-emerald-600'>
-                {isAIPlaying ? "AI Speaking" : ""}
-              </span>}
-            </div>
-
-            <div className="h-px bg-gray-200"></div>
-
-            <div className='flex justify-center'>
-
-              <Timer timeLeft={timeLeft} totalTime={currentQuestion?.timeLimit || 60} />
-            </div>
-
-            <div className="h-px bg-gray-200"></div>
-
-            <div className='grid grid-cols-2 gap-6 text-center'>
-              <div>
-                <span className='text-2xl font-bold text-emerald-600'>{Math.min(currentIndex + 1, questionCount)}</span>
-                <span className='text-xs text-gray-400'>Current Questions</span>
-              </div>
-
-              <div>
-                <span className='text-2xl font-bold text-emerald-600'>{questionCount}</span>
-                <span className='text-xs text-gray-400'>Total Questions</span>
-              </div>
-            </div>
-
-
-          </div>
-        </div>
-
-        {/* Text section */}
-
-        <div className='flex-1 flex flex-col p-4 sm:p-6 md:p-8 relative'>
-          <h2 className='text-xl sm:text-2xl font-bold text-emerald-600 mb-6'>
-            AI Smart Interview
-          </h2>
-
-
-          {currentQuestion && (<div className='relative mb-6 bg-gray-50 p-4 sm:p-6 rounded-2xl border border-gray-200 shadow-sm'>
-            <p className='text-xs sm:text-sm text-gray-400 mb-2'>
-              Question {Math.min(currentIndex + 1, questionCount)} of {questionCount}
-            </p>
-
-            <div className='text-base sm:text-lg font-semibold text-gray-800 leading-relaxed '>{currentQuestion.question}</div>
-          </div>)
-          }
-          {!currentQuestion && !interviewDone && <p className="mb-4 text-gray-600">Preparing your question…</p>}
-          {error && <p className="mb-4 text-red-700" role="alert">{error}</p>}
           {currentQuestion && !feedback && !retryingAnswer && timeLeft > 0 && (
-            <div className="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4">
+            <div className="voice-controls">
               {canUseMic ? (
                 <>
-                  <button
-                    type="button"
-                    onClick={handleMic}
+                  <button type="button" onClick={handleMic}
                     disabled={micState === "stopping" || (micState === "idle" && !canStartMic)}
                     aria-describedby="interview-mic-status interview-voice-privacy"
-                    className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 disabled:opacity-55 sm:w-auto">
+                    className={`button ${micState === "idle" ? "button-secondary" : "button-primary"}`}>
                     {micState === "listening" ? <FaMicrophoneSlash aria-hidden="true" /> : <FaMicrophone aria-hidden="true" />}
                     {micLabel}
                   </button>
-                  <p id="interview-mic-status" role="status" className="mt-2 text-sm text-gray-700">{micStatus}</p>
-                  <p id="interview-voice-privacy" className="mt-1 text-xs text-gray-600">
-                    Your browser may process speech online. AceIt submits your transcript as text for feedback.
-                  </p>
+                  <div>
+                    <p id="interview-mic-status" role="status" className="text-sm font-semibold">{micStatus}</p>
+                    <p id="interview-voice-privacy" className="muted mt-1 text-xs">
+                      Your browser may process speech online. AceIt submits your transcript as text for feedback.
+                    </p>
+                  </div>
                 </>
               ) : (
-                <p className="text-sm text-gray-700" role="status">
-                  Speech recognition is unavailable in this browser. You can type your answer below.
-                </p>
+                <p className="muted text-sm" role="status">Speech recognition is unavailable in this browser. You can type your answer below.</p>
               )}
             </div>
           )}
-          {currentQuestion && <>
-            <label htmlFor="interview-answer" className="mb-2 font-medium text-gray-800">Your answer</label>
-            <textarea
-              id="interview-answer"
-              placeholder={canUseMic ? "Speak to fill in your answer, or type here…" : "Type your answer here…"}
-              onChange={(e) => updateDraft(e.target.value)}
-              value={answer}
-              maxLength={answerLengthLimit}
-              disabled={busy || Boolean(feedback) || retryingAnswer || timeLeft === 0}
-              className="min-h-28 flex-1 bg-gray-100 p-4 sm:p-6 rounded-2xl resize-y outline-none border border-gray-200 focus:ring-2 focus:ring-emerald-500 transition text-gray-800"
-            />
-            {preview && (
-              <p className="mt-2 break-words text-sm text-gray-600">
-                <span className="font-medium">Transcribing:</span> {preview}
-              </p>
-            )}
-          </>}
 
+          {currentQuestion && (
+            <div>
+              <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+                <label htmlFor="interview-answer" className="font-bold">Your answer</label>
+                <span id="answer-length" className="muted text-xs tabular-nums">{answer.length} / {answerLengthLimit} characters</span>
+              </div>
+              <textarea id="interview-answer" className="field answer-input" aria-describedby="answer-length"
+                placeholder={canUseMic ? "Speak to fill in your answer, or type here…" : "Type your answer here…"}
+                onChange={(event) => updateDraft(event.target.value)} value={answer} maxLength={answerLengthLimit}
+                disabled={busy || Boolean(feedback) || retryingAnswer || timeLeft === 0} />
+              {preview && <p className="muted mt-2 wrap-anywhere text-sm"><strong>Transcribing</strong> · {preview}</p>}
+            </div>
+          )}
 
           {interviewDone && !feedback && (
-            <button disabled={busy} onClick={finish} className="mt-6 rounded-xl bg-emerald-600 p-4 font-semibold text-white">
-              {busy ? "Finishing…" : "Finish Interview"}
+            <button disabled={busy} onClick={finish} className="button button-primary self-start">
+              {busy ? "Finishing…" : "Finish interview"}
             </button>
           )}
           {!currentQuestion && !interviewDone && error && (
-            <button disabled={busy} onClick={() => openQuestion(currentIndex)} className="mt-6 rounded-xl bg-emerald-600 p-4 text-white">
-              Retry question
-            </button>
+            <button disabled={busy} onClick={() => openQuestion(currentIndex)} className="button button-secondary self-start">Retry question</button>
           )}
           {currentQuestion && !feedback && (
-            <div className="flex items-center gap-4 mt-6">
-              <motion.button
-                onClick={submitAnswer}
-                disabled={busy}
-                whileTap={{ scale: 0.95 }}
-                className="flex-1 bg-gradient-to-r from-emerald-600 to-teal-500 text-white py-3 sm:py-4 rounded-2xl shadow-lg hover:opacity-90 transition font-semibold disabled:bg-gray-500">
-                {busy ? "Submitting…" : retryingAnswer ? "Retry Answer" : "Submit Answer"}
-              </motion.button>
-            </div>
+            <button onClick={submitAnswer} disabled={busy} className="button button-primary self-start">
+              {busy ? "Submitting…" : retryingAnswer ? "Retry answer" : "Submit answer"} <BsArrowRight aria-hidden="true" />
+            </button>
           )}
           {feedback && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-              className="mt-6 bg-emerald-50 border border-emerald-200 rounded-2xl shadow-sm p-5">
-              <p className="text-emerald-700 font-medium mb-4">{feedback}</p>
-              <button onClick={handleNext} disabled={busy}
-                className="w-full bg-gradient-to-r from-emerald-600 to-teal-500 text-white py-3 rounded-xl shadow-md hover:opacity-90 transition flex items-center justify-center gap-1">
-                {continuation?.index === questionCount ? "Finish Interview" : "Next Question"} <BsArrowRight size={18} />
+            <div className="notice space-y-3">
+              <h2 className="section-title">Answer feedback</h2>
+              <p>{feedback}</p>
+              <button onClick={handleNext} disabled={busy} className="button button-primary">
+                {continuation?.index === questionCount ? "Finish interview" : "Next question"} <BsArrowRight aria-hidden="true" />
               </button>
-            </motion.div>
+            </div>
           )}
-        </div>
+        </section>
       </div>
-
-    </div>
-  )
+    </PageLayout>
+  );
 }
 
-export default Step2Interview
+export default Step2Interview;

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import api, { isCanceled } from "../utils/api";
+import { PageState } from "../components/PageLayout";
 import Step3Report from "../components/Step3Report";
 
 export default function InterviewReport() {
@@ -20,13 +21,9 @@ export default function InterviewReport() {
 
   if (result?.id === id && result.version === version && result.report) return <Step3Report report={result.report} />;
   const error = result?.id === id && result.version === version ? result.error : null;
-  return (
-    <div className="min-h-screen flex flex-col items-center justify-center gap-3">
-      {error ? <>
-        <p role="alert">{error}</p>
-        <button className="underline" onClick={() => setVersion(version + 1)}>Retry</button>
-        <Link className="underline" to="/history">History</Link>
-      </> : <p className="text-gray-500 text-lg">Loading report…</p>}
-    </div>
-  );
+  return error ? (
+    <PageState error onRetry={() => setVersion(version + 1)} action={<Link className="button button-secondary" to="/history">Interview history</Link>}>
+      {error}
+    </PageState>
+  ) : <PageState>Loading report…</PageState>;
 }

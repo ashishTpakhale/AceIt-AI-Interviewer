@@ -1,11 +1,4 @@
-import { motion } from "motion/react"
-import {
-    FaUserTie,
-    FaBriefcase,
-    FaFileUpload,
-    FaMicrophoneAlt,
-    FaChartLine,
-} from "react-icons/fa";
+import { BsArrowRight, BsBarChart, BsClock, BsFileEarmarkArrowUp, BsMic } from "react-icons/bs";
 import { useRef, useState } from 'react';
 import api from '../utils/api';
 import { interviewRequest, writeSessionValue } from '../utils/sessionStorage';
@@ -25,6 +18,7 @@ function Step1SetUp({ onStart }) {
     const [analyzing, setAnalyzing] = useState(false);
     const [setupError, setSetupError] = useState("");
     const [resumeError, setResumeError] = useState("");
+    const fileInput = useRef(null);
     const starting = useRef(false);
     const request = useRef(null);
 
@@ -80,210 +74,99 @@ function Step1SetUp({ onStart }) {
         }
     }
     return (
-        <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.6 }}
-            className='min-h-screen flex items-center justify-center bg-gradient-to-br from-gray-100 to-gray-200 px-4'>
-
-            <div className='w-full max-w-6xl bg-white rounded-3xl shadow-2xl grid md:grid-cols-2 overflow-hidden'>
-
-                <motion.div
-                    initial={{ x: -80, opacity: 0 }}
-                    animate={{ x: 0, opacity: 1 }}
-                    transition={{ duration: 0.7 }}
-                    className='relative bg-gradient-to-br from-green-50 to-green-100 p-12 flex flex-col justify-center'>
-
-                    <h2 className="text-4xl font-bold text-gray-800 mb-6">
-                        Start Your AI Interview
-                    </h2>
-
-                    <p className="text-gray-600 mb-10">
-                        Practice real interview scenarios powered by AI.
-                        Improve communication, technical skills, and confidence.
-                    </p>
-
-                    <div className='space-y-5'>
-
-                        {
-                            [
-                                {
-                                    icon: <FaUserTie className="text-green-600 text-xl" />,
-                                    text: "Choose Role & Experience",
-                                },
-                                {
-                                    icon: <FaMicrophoneAlt className="text-green-600 text-xl" />,
-                                    text: "Smart Voice Interview",
-                                },
-                                {
-                                    icon: <FaChartLine className="text-green-600 text-xl" />,
-                                    text: "Performance Analytics",
-                                },
-                            ].map((item, index) => (
-                                <motion.div key={index}
-                                    initial={{ y: 30, opacity: 0 }}
-                                    animate={{ y: 0, opacity: 1 }}
-                                    transition={{ delay: 0.3 + index * 0.15 }}
-                                    whileHover={{ scale: 1.03 }}
-                                    className='flex items-center space-x-4 bg-white p-4 rounded-xl shadow-sm cursor-pointer'>
-                                    {item.icon}
-                                    <span className='text-gray-700 font-medium'>{item.text}</span>
-
-                                </motion.div>
-                            ))
-                        }
-                    </div>
-
-
-
-                </motion.div>
-
-
-
-                <motion.div
-                    initial={{ x: 80, opacity: 0 }}
-                    animate={{ x: 0, opacity: 1 }}
-                    transition={{ duration: 0.7 }}
-                    className="p-12 bg-white">
-
-                    <h2 className='text-3xl font-bold text-gray-800 mb-8'>
-                        Interview SetUp
-                    </h2>
-
-
-                    <div className='space-y-6'>
-
-                        <div className='relative'>
-                            <FaUserTie className='absolute top-4 left-4 text-gray-400' />
-
-                            <input type='text' placeholder='Enter role'
-                                className='w-full pl-12 pr-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 outline-none transition'
-                                onChange={(e) => setRole(e.target.value)} value={role} />
-                        </div>
-
-
-                        <div className='relative'>
-                            <FaBriefcase className='absolute top-4 left-4 text-gray-400' />
-
-                            <input type='text' placeholder='Experience (e.g. 2 years)'
-                                className='w-full pl-12 pr-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 outline-none transition'
-                                onChange={(e) => setExperience(e.target.value)} value={experience} />
-
-
-
-                        </div>
-
-                        <select value={mode}
-                            onChange={(e) => setMode(e.target.value)}
-                            className='w-full py-3 px-4 border border-gray-200 rounded-xl focus:ring-2 focus:ring-green-500 outline-none transition'>
-
-                            <option value="Technical">Technical Interview</option>
-                            <option value="HR">HR Interview</option>
-
+        <div className="setup-grid">
+            <form className="surface setup-form" onSubmit={(event) => { event.preventDefault(); handleStart(); }}>
+                <h2 className="section-title">Session details</h2>
+                <div className="setup-fields">
+                    <label>
+                        <span>Target role</span>
+                        <input className="field" type="text" required placeholder="e.g. Frontend developer"
+                            value={role} onChange={(event) => setRole(event.target.value)} />
+                    </label>
+                    <label>
+                        <span>Experience</span>
+                        <input className="field" type="text" required placeholder="e.g. 2 years"
+                            value={experience} onChange={(event) => setExperience(event.target.value)} />
+                    </label>
+                    <label>
+                        <span>Interview type</span>
+                        <select className="field" value={mode} onChange={(event) => setMode(event.target.value)}>
+                            <option value="Technical">Technical interview</option>
+                            <option value="HR">HR interview</option>
                         </select>
+                    </label>
+                </div>
 
-                        {!analysisDone && (
-                            <motion.div
-                                whileHover={{ scale: 1.02 }}
-                                onClick={() => document.getElementById("resumeUpload").click()}
-                                className='border-2 border-dashed border-gray-300 rounded-xl p-8 text-center cursor-pointer hover:border-green-500 hover:bg-green-50 transition'>
-
-                                <FaFileUpload className='text-4xl mx-auto text-green-600 mb-3' />
-
-                                <input type="file"
-                                    accept="application/pdf"
-                                    id="resumeUpload"
-                                    className='hidden'
-                                    disabled={analyzing}
-                                    onChange={(e) => { setResumeFile(e.target.files[0]); setResumeError(""); }} />
-
-                                <p className='text-gray-600 font-medium'>
-                                    {resumeFile ? resumeFile.name : "Click to upload resume (Optional)"}
-                                </p>
-
+                <section className="resume-section" aria-labelledby="resume-heading">
+                    <h3 id="resume-heading" className="font-bold">Résumé <span className="muted text-sm font-normal">· Optional</span></h3>
+                    {!analysisDone ? (
+                        <>
+                            <div className="upload-area">
+                                <input ref={fileInput} type="file" accept="application/pdf" hidden disabled={analyzing}
+                                    onChange={(event) => { setResumeFile(event.target.files[0]); setResumeError(""); }} />
+                                <span className="icon-tile"><BsFileEarmarkArrowUp aria-hidden="true" /></span>
+                                <div className="min-w-0 flex-1">
+                                    <p className="font-semibold wrap-anywhere">{resumeFile ? resumeFile.name : "Use your résumé to tailor questions"}</p>
+                                    <p className="muted text-sm">PDF format</p>
+                                </div>
+                                <button className="button button-secondary button-small" type="button" disabled={analyzing}
+                                    onClick={() => fileInput.current?.click()}>
+                                    {resumeFile ? "Change PDF" : "Choose PDF"}
+                                </button>
                                 {resumeFile && (
-                                    <motion.button
-                                        disabled={analyzing}
-                                        whileHover={{ scale: 1.02 }}
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleUploadResume()
-                                        }}
-
-                                        className='mt-4 bg-gray-900 text-white px-5 py-2 rounded-lg hover:bg-gray-800 transition'>
-                                        {analyzing ? "Analyzing..." : "Analyze Resume"}
-
-
-
-                                    </motion.button>)}
-
-                            </motion.div>
-
-
-                        )}
-
-                        <p className="text-sm text-gray-500">If you analyze a resume, the AI provider processes text from your PDF. Remove personal details you don’t want to share.</p>
-                        {resumeError && <p role="alert" className="mt-2 text-red-700">{resumeError}</p>}
-                        {analysisDone && (
-                            <motion.div
-                                initial={{ opacity: 0, y: 20 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                className='bg-gray-50 border border-gray-200 rounded-xl p-5 space-y-4'>
-                                <h3 className='text-lg font-semibold text-gray-800'>
-                                    Resume Analysis Result</h3>
-
-                                {projects.length > 0 && (
-                                    <div>
-                                        <p className='font-medium text-gray-700 mb-1'>
-                                            Projects:</p>
-
-                                        <ul className='list-disc list-inside text-gray-600 space-y-1'>
-                                            {projects.map((project, index) => (
-                                                <li key={index}>
-                                                    {typeof project === "string" ? project : project.name}
-                                                    {project.techStack?.length > 0 && <span className='text-sm'> · {project.techStack.join(", ")}</span>}
-                                                    {project.contribution && <p className='ml-4 text-sm'>{project.contribution}</p>}
-                                                </li>
-                                            ))}
-                                        </ul>
-                                    </div>
+                                    <button className="button button-secondary button-small" disabled={analyzing} type="button" onClick={handleUploadResume}>
+                                        {analyzing ? "Analyzing…" : "Analyze résumé"}
+                                    </button>
                                 )}
+                            </div>
+                            <p className="muted mt-3 text-sm">If you analyze a résumé, the AI provider processes text from your PDF. Remove personal details you don’t want to share.</p>
+                        </>
+                    ) : (
+                        <div className="notice mt-3 space-y-3" role="status">
+                            <p className="font-semibold">Résumé analyzed</p>
+                            {projects.length > 0 && (
+                                <div>
+                                    <p className="font-semibold">Projects</p>
+                                    <ul className="list-disc pl-5 text-sm">
+                                        {projects.map((project, index) => (
+                                            <li key={index}>
+                                                {typeof project === "string" ? project : project.name}
+                                                {project.techStack?.length > 0 && <span> · {project.techStack.join(", ")}</span>}
+                                                {project.contribution && <p>{project.contribution}</p>}
+                                            </li>
+                                        ))}
+                                    </ul>
+                                </div>
+                            )}
+                            {skills.length > 0 && (
+                                <div>
+                                    <p className="font-semibold">Skills</p>
+                                    <p className="text-sm">{skills.join(", ")}</p>
+                                </div>
+                            )}
+                        </div>
+                    )}
+                    {resumeError && <p role="alert" className="notice notice-error mt-3">{resumeError}</p>}
+                </section>
 
-                                {skills.length > 0 && (
-                                    <div>
-                                        <p className='font-medium text-gray-700 mb-1'>
-                                            Skills:</p>
+                <div className="button-row mt-6">
+                    <button type="submit" className="button button-primary" disabled={!role || !experience || loading}>
+                        {loading ? "Starting…" : "Start interview"} <BsArrowRight aria-hidden="true" />
+                    </button>
+                </div>
+                {setupError && <p role="alert" className="notice notice-error mt-3">{setupError}</p>}
+            </form>
 
-                                        <div className='flex flex-wrap gap-2'>
-                                            {skills.map((s, i) => (
-                                                <span key={i} className='bg-green-100 text-green-700 px-3 py-1 rounded-full text-sm'>{s}</span>
-                                            ))}
-                                        </div>
-                                    </div>
-                                )}
-
-                            </motion.div>
-                        )}
-
-
-                        <motion.button
-                        onClick={handleStart}
-                            disabled={!role || !experience || loading}
-                            whileHover={{ scale: 1.03 }}
-                            whileTap={{ scale: 0.95 }}
-                            className='w-full disabled:bg-gray-600 bg-green-600 hover:bg-green-700 text-white py-3 rounded-full text-lg font-semibold transition duration-300 shadow-md'>
-                            {loading ? "Starting…":"Start Interview"}
-
-
-                        </motion.button>
-                        {setupError && <p role="alert" className="mt-2 text-red-700">{setupError}</p>}
-                    </div>
-
-                </motion.div>
-            </div>
-
-        </motion.div>
-    )
+            <aside className="surface setup-guide">
+                <h2 className="section-title">What to expect</h2>
+                <ul>
+                    <li><BsClock aria-hidden="true" /><div><strong>Timed questions</strong><p>Each question has its own answer window.</p></div></li>
+                    <li><BsMic aria-hidden="true" /><div><strong>Voice or text</strong><p>Speak, type, or edit your transcript before submitting.</p></div></li>
+                    <li><BsBarChart aria-hidden="true" /><div><strong>Feedback as you practice</strong><p>Review how you did and where to improve.</p></div></li>
+                </ul>
+            </aside>
+        </div>
+    );
 }
 
-export default Step1SetUp
+export default Step1SetUp;

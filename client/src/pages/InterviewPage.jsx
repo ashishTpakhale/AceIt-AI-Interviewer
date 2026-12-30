@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import PageLayout, { PageHeading, PageState } from "../components/PageLayout";
 import Step1SetUp from "../components/Step1SetUp";
 import Step2Interview from "../components/Step2Interview";
 import api, { isCanceled } from "../utils/api";
@@ -32,17 +33,19 @@ export default function InterviewPage() {
     setParams({ id: interview.interviewId }, { replace: true });
   };
 
-  if (!saved) return <p className="p-8 text-center">Loading interview…</p>;
+  if (!saved) return <PageState>Loading interview…</PageState>;
   if (saved.error) return (
-    <div className="p-8 text-center">
-      <p role="alert">{saved.error}</p>
-      <button className="mx-2 underline" onClick={() => setVersion(version + 1)}>Retry</button>
-      <Link className="mx-2 underline" to="/history">History</Link>
-    </div>
+    <PageState error onRetry={() => setVersion(version + 1)} action={<Link className="button button-secondary" to="/history">Interview history</Link>}>
+      {saved.error}
+    </PageState>
   );
   if (id && saved.interview) {
     if (saved.interview.status === "completed") {
-      return <Link className="block p-8 text-center underline" to={"/report/" + id}>Open interview report</Link>;
+      return (
+        <PageState action={<Link className="button button-primary" to={"/report/" + id}>Open interview report</Link>}>
+          This interview is complete.
+        </PageState>
+      );
     }
     return (
       <Step2Interview
@@ -54,13 +57,15 @@ export default function InterviewPage() {
     );
   }
   return (
-    <div className="min-h-screen bg-gray-50">
+    <PageLayout className="workspace-narrow">
+      <PageHeading title="Set up your interview" description="Choose the role and experience you’d like to practice for." />
       {saved.interview && (
-        <div className="bg-emerald-50 p-4 text-center text-emerald-800">
-          <Link className="font-semibold underline" to={"/interview?id=" + saved.interview.interviewId}>Resume unfinished interview</Link>
+        <div className="notice mb-5 flex flex-wrap items-center justify-between gap-3">
+          <p>You have an unfinished interview.</p>
+          <Link className="button button-secondary button-small" to={"/interview?id=" + saved.interview.interviewId}>Resume interview</Link>
         </div>
       )}
       <Step1SetUp onStart={start} />
-    </div>
+    </PageLayout>
   );
 }

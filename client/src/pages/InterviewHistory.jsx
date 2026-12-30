@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import api, { isCanceled } from '../utils/api'
-import { FaArrowLeft } from 'react-icons/fa'
+import { BsArrowRight, BsClockHistory, BsFileEarmarkText } from 'react-icons/bs'
+import PageLayout, { PageHeading } from '../components/PageLayout'
 function InterviewHistory() {
     const [result, setResult] = useState(null)
     const [version, setVersion] = useState(0)
     const [pageError, setPageError] = useState("")
     const [loadingMore, setLoadingMore] = useState(false)
     const paging = useRef(null)
-    const navigate = useNavigate()
 
     useEffect(() => {
         const controller = new AbortController()
@@ -48,104 +48,57 @@ function InterviewHistory() {
     }
 
     return (
-        <div className='min-h-screen bg-linear-to-br from-gray-50 to-emerald-50 py-10' >
-            <div className='w-[90vw] lg:w-[70vw] max-w-[90%] mx-auto'>
-
-                <div className='mb-10 w-full flex items-start gap-4 flex-wrap'>
-                    <button
-                        onClick={() => navigate("/")}
-                        className='mt-1 p-3 rounded-full bg-white shadow hover:shadow-md transition'><FaArrowLeft className='text-gray-600' /></button>
-
-                    <div>
-                        <h1 className='text-3xl font-bold flex-nowrap text-gray-800'>
-                            Interview History
-                        </h1>
-                        <p className='text-gray-500 mt-2'>
-                            Track your past interviews and performance reports
-                        </p>
-
-                    </div>
+        <PageLayout className="workspace-narrow">
+            <PageHeading title="Interview history" description="Resume unfinished sessions and revisit feedback from past interviews."
+                actions={<Link to="/interview" className="button button-primary">New interview <BsArrowRight aria-hidden="true" /></Link>} />
+            {!data ? (
+                <p className="surface page-state" role="status">Loading interview history…</p>
+            ) : data.error ? (
+                <div className="surface page-state">
+                    <p className="notice notice-error" role="alert">{data.error}</p>
+                    <button className="button button-secondary mt-4" onClick={() => setVersion(version + 1)}>Try again</button>
                 </div>
-
-
-                {!data ? <p role="status">Loading interview history…</p> :
-                    data.error ? <div role="alert" className="text-red-700">
-                        {data.error} <button className="underline" onClick={() => setVersion(version + 1)}>Retry</button>
-                    </div> : interviews.length === 0 ?
-                    <div className='bg-white p-10 rounded-2xl shadow text-center'>
-                        <p className='text-gray-500'>
-                            No interviews found. Start your first interview.
-                        </p>
-
-                    </div>
-
-                    :
-
-                    <div className='grid gap-6'>
-                        {interviews.map((item) => (
-                            <Link key={item._id}
-                            to={item.status === "completed" ? `/report/${item._id}` : `/interview?id=${item._id}`}
-                             className='bg-white p-6 rounded-2xl shadow-md hover:shadow-xl transition-all duration-300 cursor-pointer border border-gray-100'>
-                                <div className='flex flex-col md:flex-row md:items-center md:justify-between gap-4'>
-                                    <div>
-                                        <h3 className="text-lg font-semibold text-gray-800">
-                                            {item.role}
-                                        </h3>
-
-                                        <p className="text-gray-500 text-sm mt-1">
-                                            {item.experience} • {item.mode}
-                                        </p>
-
-                                        <p className="text-xs text-gray-400 mt-2">
-                                            {new Date(item.createdAt).toLocaleDateString()}
-                                        </p>
+            ) : interviews.length === 0 ? (
+                <div className="surface empty-state">
+                    <span className="icon-tile"><BsClockHistory aria-hidden="true" /></span>
+                    <h2 className="section-title">No interviews yet</h2>
+                    <p className="muted">Your practice sessions and reports will appear here.</p>
+                </div>
+            ) : (
+                <ul className="surface history-list">
+                    {interviews.map((item) => {
+                        const completed = item.status === "completed";
+                        const date = new Date(item.createdAt);
+                        return (
+                            <li key={item._id}>
+                                <Link className="history-entry" to={completed ? `/report/${item._id}` : `/interview?id=${item._id}`}>
+                                    <span className="icon-tile history-icon">{completed ? <BsFileEarmarkText aria-hidden="true" /> : <BsClockHistory aria-hidden="true" />}</span>
+                                    <div className="history-role">
+                                        <h2>{item.role}</h2>
+                                        <p>{item.experience} · {item.mode}</p>
+                                        <time dateTime={item.createdAt}>{date.toLocaleDateString(undefined, { dateStyle: "medium" })}</time>
                                     </div>
-
-                                    <div className='flex items-center gap-6'>
-
-                                        {/* SCORE */}
-                                        <div className="text-right">
-                                            <p className="text-xl font-bold text-emerald-600">
-                                                {item.finalScore || 0}/10
-                                            </p>
-                                            <p className="text-xs text-gray-400">
-                                                Overall Score
-                                            </p>
-                                        </div>
-
-                                        {/* STATUS BADGE */}
-                                        <span
-                                            className={`px-4 py-1 rounded-full text-xs font-medium ${item.status === "completed"
-                                                    ? "bg-emerald-100 text-emerald-700"
-                                                    : "bg-yellow-100 text-yellow-700"
-                                                }`}
-                                        >
-                                            {item.status === "completed" ? "Completed" : "Resume"}
-                                        </span>
-
-
+                                    <div className="history-action">
+                                        {completed && <span className="history-score" aria-label={`Score ${item.finalScore ?? 0} out of 10`}>{item.finalScore ?? 0}<small>/10</small></span>}
+                                        <span className={`chip ${completed ? "" : "chip-pending"}`}>{completed ? "View report" : "Resume"}</span>
+                                        <BsArrowRight aria-hidden="true" />
                                     </div>
-                                </div>
-
-                            </Link>
-
-                        ))
-                        }
-
-                    </div>
-                }
-                {pageError && <p className="mt-4 text-center text-red-700" role="alert">{pageError}</p>}
-                {data?.nextCursor && (
-                    <div className="mt-6 text-center">
-                        <button onClick={loadMore} disabled={loadingMore} className="rounded-xl bg-white px-4 py-2 shadow">
-                            {loadingMore ? "Loading…" : "Load more"}
-                        </button>
-                    </div>
-                )}
-            </div>
-
-        </div>
-    )
+                                </Link>
+                            </li>
+                        );
+                    })}
+                </ul>
+            )}
+            {pageError && <p className="notice notice-error mt-4" role="alert">{pageError}</p>}
+            {data?.nextCursor && (
+                <div className="mt-6 text-center">
+                    <button onClick={loadMore} disabled={loadingMore} className="button button-secondary">
+                        {loadingMore ? "Loading…" : "Load more"}
+                    </button>
+                </div>
+            )}
+        </PageLayout>
+    );
 }
 
-export default InterviewHistory
+export default InterviewHistory;

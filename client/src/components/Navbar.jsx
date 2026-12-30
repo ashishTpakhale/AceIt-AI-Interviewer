@@ -1,113 +1,109 @@
-import { useDispatch, useSelector } from 'react-redux'
-import { motion } from "motion/react"
-import { BsRobot, BsCoin } from "react-icons/bs";
+import { useEffect, useRef, useState } from "react";
+import { useDispatch, useSelector } from "react-redux";
+import { NavLink, Link, useNavigate } from "react-router-dom";
+import { BsCoin } from "react-icons/bs";
 import { HiOutlineLogout } from "react-icons/hi";
-import { FaUserAstronaut } from "react-icons/fa";
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import api from '../utils/api';
-import { setUserData } from '../redux/userSlice';
-import { signOut } from 'firebase/auth';
-import { auth } from '../utils/firebase';
-import AuthModel from './AuthModel';
-function Navbar() {
-    const {userData} = useSelector((state)=>state.user)
-    const [showCreditPopup,setShowCreditPopup] = useState(false)
-    const [showUserPopup,setShowUserPopup] = useState(false)
-    const navigate = useNavigate()
-    const dispatch = useDispatch()
-    const [showAuth, setShowAuth] = useState(false);
-    const [logoutError, setLogoutError] = useState("");
+import { signOut } from "firebase/auth";
+import api from "../utils/api";
+import { auth } from "../utils/firebase";
+import { setUserData } from "../redux/userSlice";
+import AuthModel from "./AuthModel";
+import Brand from "./Brand";
 
-    const handleLogout = async () => {
-        try {
-            setLogoutError("")
-            await api.post("/api/auth/logout")
-            dispatch(setUserData(null))
-            setShowCreditPopup(false)
-            setShowUserPopup(false)
-            navigate("/")
-            await signOut(auth)
-        } catch (error) {
-            setLogoutError(error.response?.data?.message || "Could not complete sign-out. Please retry.")
-        }
+export default function Navbar() {
+  const { userData } = useSelector((state) => state.user);
+  const [panel, setPanel] = useState(null);
+  const [showAuth, setShowAuth] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
+  const controls = useRef(null);
+  const navigate = useNavigate();
+  const dispatch = useDispatch();
+
+  useEffect(() => {
+    if (!panel) return;
+    const dismiss = (event) => {
+      if (!controls.current?.contains(event.target)) setPanel(null);
+    };
+    const escape = (event) => {
+      if (event.key !== "Escape") return;
+      controls.current?.querySelector('[aria-expanded="true"]')?.focus();
+      setPanel(null);
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [panel]);
+
+  const toggle = (next) => {
+    if (!userData) return setShowAuth(true);
+    setPanel(panel === next ? null : next);
+  };
+
+  const handleLogout = async () => {
+    try {
+      setLogoutError("");
+      await api.post("/api/auth/logout");
+      dispatch(setUserData(null));
+      setPanel(null);
+      navigate("/");
+      await signOut(auth);
+    } catch (error) {
+      setLogoutError(error.response?.data?.message || "Could not complete sign-out. Please retry.");
     }
+  };
+
   return (
-    <div className='bg-[#f3f3f3] flex justify-center px-4 pt-6'>
-        <motion.div 
-        initial={{opacity:0 , y:-40}}
-        animate={{opacity:1 , y:0}}
-        transition={{duration: 0.3}}
-        className='w-full max-w-6xl bg-white rounded-[24px] shadow-sm border border-gray-200 px-8 py-4 flex justify-between items-center relative'>
-            {logoutError && <p role="alert" className="absolute top-full left-4 mt-2 text-red-700">{logoutError}</p>}
-            <div className='flex items-center gap-3 cursor-pointer'>
-                <div className='bg-black text-white p-2 rounded-lg'>
-                    <BsRobot size={18}/>
-
+    <header className="site-header">
+      <a href="#main-content" className="skip-link">Skip to content</a>
+      <div className="shell nav-shell">
+        <Brand />
+        <nav className="site-nav" aria-label="Main navigation">
+          <NavLink to="/" end>Overview</NavLink>
+          <NavLink to="/interview">Practice</NavLink>
+          <NavLink to="/history">History</NavLink>
+          <NavLink to="/pricing">Pricing</NavLink>
+        </nav>
+        <div className="nav-controls" ref={controls}>
+          <div className="relative">
+            <button type="button" className="credit-button" onClick={() => toggle("credits")}
+              aria-label={userData ? `${userData.credits ?? 0} credits` : "Sign in to view credits"}
+              aria-expanded={userData ? panel === "credits" : undefined}>
+              <BsCoin aria-hidden="true" />{userData?.credits ?? 0}<span className="credit-word"> credits</span>
+            </button>
+            {panel === "credits" && userData && (
+              <div className="nav-panel">
+                <strong>Interview credits</strong>
+                <p>{userData.credits ?? 0} available</p>
+                <Link className="button button-primary mt-3" onClick={() => setPanel(null)} to="/pricing">Buy more credits</Link>
+              </div>
+            )}
+          </div>
+          {userData ? (
+            <div className="relative">
+              <button type="button" className="avatar-button" aria-label="Account"
+                aria-expanded={panel === "account"} onClick={() => toggle("account")}>
+                {userData.name?.slice(0, 1).toUpperCase() || "A"}
+              </button>
+              {panel === "account" && (
+                <div className="nav-panel">
+                  <strong className="break-words">{userData.name}</strong>
+                  <Link className="nav-panel-action" onClick={() => setPanel(null)} to="/history">Interview history</Link>
+                  <button type="button" className="nav-panel-action" onClick={handleLogout}>
+                    <HiOutlineLogout aria-hidden="true" /> Sign out
+                  </button>
                 </div>
-                <h1 className='font-semibold hidden md:block text-lg'>AceIt</h1>
+              )}
             </div>
-
-            <div className='flex items-center gap-6  relative'>
-                <div className='relative'>
-                    <button onClick={()=>{
-                        if(!userData){
-                            setShowAuth(true)
-                            return;
-                        }
-                        setShowCreditPopup(!showCreditPopup);
-                        setShowUserPopup(false)
-                    }} className='flex items-center gap-2 bg-gray-100 px-4 py-2 rounded-full text-md hover:bg-gray-200 transition'>
-                        <BsCoin size={20}/>
-                        {userData?.credits || 0}
-                    </button>
-
-                    {showCreditPopup && (
-                        <div className='absolute right-[-50px] mt-3 w-64 bg-white shadow-xl border border-gray-200 rounded-xl p-5 z-50'>
-                            <p className='text-sm text-gray-600 mb-4'>Need more credits to continue interviews?</p>
-                            <button onClick={()=>navigate("/pricing")} className='w-full bg-black text-white py-2 rounded-lg text-sm'>Buy more credits</button>
-
-                        </div>
-                    )}
-                </div>
-
-                <div className='relative'>
-                    <button
-                    onClick={()=>{
-                         if(!userData){
-                            setShowAuth(true)
-                            return;
-                        }
-                        setShowUserPopup(!showUserPopup);
-                        setShowCreditPopup(false)
-                    }} className='w-9 h-9 bg-black text-white rounded-full flex items-center justify-center font-semibold'>
-                        {userData ? userData?.name.slice(0,1).toUpperCase() : <FaUserAstronaut size={16}/>}
-                        
-                    </button>
-
-                    {showUserPopup && (
-                        <div className='absolute right-0 mt-3 w-48 bg-white shadow-xl border border-gray-200 rounded-xl p-4 z-50'>
-                            <p className='text-md text-blue-500 font-medium mb-1'>{userData?.name}</p>
-
-                            <button onClick={()=>navigate("/history")} className='w-full text-left text-sm py-2 hover:text-black text-gray-600'>InterView History</button>
-                            <button onClick={handleLogout} 
-                            className='w-full text-left text-sm py-2 flex items-center gap-2 text-red-500'>
-                                <HiOutlineLogout size={16}/>
-                                Logout</button>
-                        </div>
-                    )}
-                </div>
-
-            </div>
-
-
-
-        </motion.div>
-
-        {showAuth && <AuthModel onClose={()=>setShowAuth(false)}/>}
-      
-    </div>
-  )
+          ) : <button type="button" className="button button-small button-primary" onClick={() => setShowAuth(true)}>Sign in</button>}
+        </div>
+      </div>
+      {logoutError && <p role="alert" className="shell notice notice-error">{logoutError}</p>}
+      {showAuth && <AuthModel onClose={() => setShowAuth(false)} />}
+    </header>
+  );
 }
-
-export default Navbar

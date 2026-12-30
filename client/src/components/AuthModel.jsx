@@ -1,32 +1,35 @@
-import { useEffect } from 'react'
-import { useSelector } from 'react-redux'
-import { FaTimes } from "react-icons/fa";
-import Auth from '../pages/Auth';
+import { useCallback, useEffect, useRef } from "react";
+import { useSelector } from "react-redux";
+import { BsX } from "react-icons/bs";
+import Auth from "../pages/Auth";
 
-function AuthModel({onClose}) {
-    const {userData} = useSelector((state)=>state.user)
+export default function AuthModel({ onClose }) {
+  const dialog = useRef(null);
+  const { userData } = useSelector((state) => state.user);
 
-    useEffect(()=>{
-        if(userData){
-            onClose()
-        }
+  useEffect(() => {
+    const element = dialog.current;
+    element.showModal();
+    return () => element.close();
+  }, []);
 
-    },[userData , onClose])
+  const dismiss = useCallback(() => {
+    dialog.current.close();
+    onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    if (userData) dismiss();
+  }, [userData, dismiss]);
 
   return (
-    <div className='fixed inset-0 z-[999] flex items-center justify-center bg-black/10 backdrop-blur-sm px-4'>
-        <div className='relative w-full max-w-md'>
-            <button onClick={onClose} className='absolute top-8 right-5 text-gray-800 hover:text-black text-xl'>
-             <FaTimes size={18}/>
-            </button>
-            <Auth isModel={true}/>
-
-
-        </div>
-
-      
-    </div>
-  )
+    <dialog ref={dialog} className="auth-dialog" aria-labelledby="sign-in-title"
+      onCancel={(event) => { event.preventDefault(); dismiss(); }}
+      onClick={(event) => { if (event.target === event.currentTarget) dismiss(); }}>
+      <button type="button" className="dialog-close" onClick={dismiss} aria-label="Close sign-in">
+        <BsX size={24} aria-hidden="true" />
+      </button>
+      <Auth isModel />
+    </dialog>
+  );
 }
-
-export default AuthModel

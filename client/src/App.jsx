@@ -7,6 +7,7 @@ import InterviewPage from "./pages/InterviewPage";
 import InterviewHistory from "./pages/InterviewHistory";
 import InterviewReport from "./pages/InterviewReport";
 import Pricing from "./pages/Pricing";
+import { PageState } from "./components/PageLayout";
 import api, { isCanceled } from "./utils/api";
 import { retrySession, setSessionUnavailable, setUserData } from "./redux/userSlice";
 
@@ -14,12 +15,9 @@ function RequireSession({ children }) {
   const status = useSelector((state) => state.user.status);
   const dispatch = useDispatch();
   const location = useLocation();
-  if (status === "checking") return <p className="p-8 text-center">Checking your session…</p>;
+  if (status === "checking") return <PageState>Checking your session…</PageState>;
   if (status === "unavailable") return (
-    <div className="p-8 text-center">
-      <p role="alert">Could not check your session.</p>
-      <button className="mt-2 underline" onClick={() => dispatch(retrySession())}>Retry</button>
-    </div>
+    <PageState error onRetry={() => dispatch(retrySession())}>Could not check your session.</PageState>
   );
   if (status === "anonymous") return <Navigate to="/auth" replace state={{ returnTo: location.pathname + location.search }} />;
   return children;
