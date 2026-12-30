@@ -36,6 +36,8 @@ async function start() {
 
   let ready = false;
   let stopping = false;
+  // Render Free allows 30 seconds after SIGTERM. Leave time before its SIGKILL.
+  const shutdownTimeoutMs = process.env.RENDER === "true" ? 25_000 : 45_000;
   const server = createServer(
     { requestTimeout: 35_000, headersTimeout: 15_000, keepAliveTimeout: 5_000 },
     createApp(config, () => ready && mongoose.connection.readyState === 1, clientDirectory),
@@ -47,7 +49,7 @@ async function start() {
     const deadline = setTimeout(() => {
       server.closeAllConnections();
       process.exit(1);
-    }, 45_000);
+    }, shutdownTimeoutMs);
     deadline.unref();
     const drained = server.listening ? new Promise((resolve) => server.close(resolve)) : Promise.resolve();
     void drained.then(() => mongoose.disconnect()).catch(() => {

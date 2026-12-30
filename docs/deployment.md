@@ -13,13 +13,15 @@ Use the repository-root `render.yaml` as a Blueprint, or create one **Web Servic
 | Runtime | Node. Set `NODE_VERSION` to `>=24.16.0 <25`. |
 | Region and instance | Singapore, Free, one instance |
 | Build command | `npm ci --prefix client --include=dev && npm --prefix client run build && npm ci --prefix server --omit=dev` |
-| Start command | `npm --prefix server start` |
+| Start command | `cd server && exec node index.js` |
 | HTTP health check | `/readyz` |
-| Shutdown delay | 50 seconds. The app drains for up to 45 seconds. |
+| Shutdown window | Render's default 30 seconds. AceIt caps HTTP draining and MongoDB cleanup at 25 seconds on Render. |
 | Auto-deploy | Off |
 | Persistent disk | None. The build ships with the service and resume uploads use memory. |
 
 Leave `PORT` unset to use Render's assigned value, normally `10000`. The process binds to `0.0.0.0` and checks the client build, database connectivity, MongoDB topology, and indexes before listening. `/healthz` checks process liveness. `/readyz` returns 200 when the server is accepting traffic and MongoDB is connected, and 503 during disconnect or drain. [Render web services](https://render.com/docs/web-services) · [Render health checks](https://render.com/docs/health-checks)
+
+Render Free rejects `maxShutdownDelaySeconds` in the Blueprint. The start command uses `exec` so Node receives `SIGTERM` directly. On shutdown AceIt stops accepting new connections, lets active requests finish, and disconnects from MongoDB. Requests still open at the 25-second cutoff are closed. [Render graceful shutdown](https://render.com/docs/deploys#graceful-shutdown)
 
 ## Deploy from the release branch
 
@@ -35,6 +37,8 @@ The Free instance has 512 MB of RAM and 0.1 CPU. Check Render's memory and CPU m
 Render spins down a Free service after 15 minutes without inbound traffic. Waking the service takes about a minute. Expect the first page or API call after idle to be slower. Verify that Razorpay retries a delivery that times out during wake-up and that the credited balance reconciles once. Use the Razorpay delivery logs and settlement records to investigate missed events. [Render Free limits](https://render.com/docs/free) · [Razorpay delivery guidance](https://razorpay.com/docs/webhooks/best-practices)
 
 The local filesystem is ephemeral and Free services cannot attach persistent disks. Files written at runtime disappear on restart, redeploy, or spin-down. The Vite assets come from the build, resumes are processed in memory, Firebase credentials come from the mounted secret file, and MongoDB holds accounts, sessions, interviews, and payment records. Monitor the workspace's Free instance hours, build minutes, and outbound bandwidth. [Render Free limits](https://render.com/docs/free)
+
+Free web services run as a single instance and lack SSH, one-off jobs, pre-deploy commands, maintenance mode, and Render edge caching. Use the Dashboard's logs, metrics, and health checks for verification. Express sets cache headers for the Vite assets it serves. [Render Free limits](https://render.com/docs/free#other-limitations) · [Blueprint reference](https://render.com/docs/blueprint-spec)
 
 ## Environment and secret files
 

@@ -7,9 +7,8 @@ services:
     plan: free
     autoDeployTrigger: "off"
     buildCommand: npm ci --prefix client --include=dev && npm --prefix client run build && npm ci --prefix server --omit=dev
-    startCommand: npm --prefix server start
+    startCommand: cd server && exec node index.js
     healthCheckPath: /readyz
-    maxShutdownDelaySeconds: 50
     envVars:
       - fromGroup: aceit-firebase-admin
       - key: NODE_VERSION
