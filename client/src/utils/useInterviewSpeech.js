@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createInterviewRecognition, getSpeechRecognition } from "./interviewRecognition";
 
 export function useInterviewSpeech(videoRef, onTranscript) {
   const voice = useRef(null);
@@ -7,9 +8,10 @@ export function useInterviewSpeech(videoRef, onTranscript) {
   const [voiceGender, setVoiceGender] = useState("female");
   const [speaking, setSpeaking] = useState(false);
   const [subtitle, setSubtitle] = useState("");
-  const [micOn, setMicOn] = useState(false);
+  const [micState, setMicState] = useState("idle");
+  const [preview, setPreview] = useState("");
   const [micError, setMicError] = useState("");
-  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const Recognition = getSpeechRecognition(window);
 
   useEffect(() => {
     const synthesis = window.speechSynthesis;
@@ -30,48 +32,38 @@ export function useInterviewSpeech(videoRef, onTranscript) {
   }, []);
 
   useEffect(() => {
-    if (!SpeechRecognition) return;
-    const mic = new SpeechRecognition();
-    mic.lang = "en-US";
-    mic.continuous = true;
-    mic.onstart = () => setMicOn(true);
-    mic.onend = () => setMicOn(false);
-    mic.onerror = (event) => {
-      if (event.error !== "aborted") setMicError("Microphone unavailable. You can type your answer.");
-    };
-    mic.onresult = (event) => {
-      let transcript = "";
-      for (let index = event.resultIndex; index < event.results.length; index++) {
-        if (event.results[index].isFinal) transcript += " " + event.results[index][0].transcript;
-      }
-      if (transcript) onTranscript(transcript);
+    if (!Recognition) return;
+    const mic = createInterviewRecognition(Recognition, {
+      onTranscript, onPreview: setPreview, onState: setMicState, onMessage: setMicError,
+    });
+    const onVisibilityChange = () => {
+      if (document.hidden) mic.finish("Microphone stopped when you left this tab. You can resume speaking or type.");
     };
     recognition.current = mic;
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
-      mic.onstart = mic.onend = mic.onerror = mic.onresult = null;
-      mic.abort();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      mic.discard(true);
       recognition.current = null;
     };
-  }, [SpeechRecognition, onTranscript]);
+  }, [Recognition, onTranscript]);
 
-  const stopMic = useCallback(() => recognition.current?.abort(), []);
-  const toggleMic = () => {
-    if (!recognition.current || speaking) return;
-    if (micOn) return stopMic();
-    try {
-      recognition.current.start();
-      setMicError("");
-    } catch {
-      setMicError("Microphone unavailable. You can type your answer.");
-    }
-  };
+  const discardMic = useCallback(() => {
+    recognition.current?.discard();
+    setMicError("");
+  }, []);
+  const finishMic = useCallback(() => recognition.current?.finish(), []);
+  const stopMic = useCallback(() => recognition.current?.stop(), []);
+  const startMic = useCallback((canContinue) => {
+    if (!stopSpeech.current) recognition.current?.start(() => !document.hidden && canContinue());
+  }, []);
   const cancelSpeech = useCallback(() => stopSpeech.current?.(), []);
 
   const speak = useCallback((message) => {
     const synthesis = window.speechSynthesis;
     if (!synthesis || typeof window.SpeechSynthesisUtterance !== "function" || !message) return Promise.resolve();
     stopSpeech.current?.();
-    stopMic();
+    recognition.current?.finish();
     return new Promise((resolve) => {
       const utterance = new window.SpeechSynthesisUtterance(message);
       utterance.lang = "en-US";
@@ -93,11 +85,9 @@ export function useInterviewSpeech(videoRef, onTranscript) {
       const cancel = () => { finish(); synthesis.cancel(); };
       const timeout = setTimeout(cancel, 7500);
       stopSpeech.current = cancel;
-      utterance.onstart = () => {
-        setSpeaking(true);
-        videoRef.current?.play()?.catch(() => {});
-      };
+      utterance.onstart = () => videoRef.current?.play()?.catch(() => {});
       utterance.onend = utterance.onerror = finish;
+      setSpeaking(true);
       setSubtitle(message);
       try {
         synthesis.speak(utterance);
@@ -105,7 +95,8 @@ export function useInterviewSpeech(videoRef, onTranscript) {
         finish();
       }
     });
-  }, [stopMic, videoRef]);
+  }, [videoRef]);
 
-  return { speak, cancelSpeech, speaking, subtitle, voiceGender, micOn, micError, canUseMic: Boolean(SpeechRecognition), stopMic, toggleMic };
+  return { speak, cancelSpeech, speaking, subtitle, voiceGender, micState, micError, preview,
+    canUseMic: Boolean(Recognition), startMic, stopMic, finishMic, discardMic };
 }
