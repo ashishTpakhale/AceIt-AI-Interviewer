@@ -13,6 +13,7 @@ server/.env.*
 !.env.example
 !client/.env.example
 !server/.env.example
+firebase-service-account.json
 
 # Production Builds
 dist/

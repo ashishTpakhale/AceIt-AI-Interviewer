@@ -10,14 +10,15 @@ import { paymentHandlers } from "./controllers/payment.controller.js";
 import { handleError } from "./middlewares/errors.js";
 import { trustedOrigin } from "./middlewares/trustedOrigin.js";
 import { requestLimit } from "./middlewares/limits.js";
+import { serveFrontend } from "./config/frontend.js";
 
-export function createApp(config, isReady) {
+export function createApp(config, isReady, clientDirectory) {
   const app = express();
   app.set("trust proxy", config.proxyHops || false);
   app.set("query parser", "simple");
   app.use(helmet({ strictTransportSecurity: config.production ? undefined : false }));
-  app.get("/healthz", (req, res) => res.sendStatus(200));
-  app.get("/readyz", (req, res) => res.sendStatus(isReady() ? 200 : 503));
+  app.get("/healthz", (req, res) => res.set("Cache-Control", "no-store").sendStatus(200));
+  app.get("/readyz", (req, res) => res.set("Cache-Control", "no-store").sendStatus(isReady() ? 200 : 503));
   app.use(cors({
     origin: (origin, done) => done(null, origin === config.origin),
     credentials: true, exposedHeaders: ["X-Next-Cursor"],
@@ -34,6 +35,8 @@ export function createApp(config, isReady) {
   app.use("/api/user", userRouter);
   app.use("/api/interview", interviewRouter);
   app.use("/api/payment", paymentRouter);
+  app.use("/api", (req, res) => res.status(404).json({ message: "API route not found." }));
+  if (config.production && clientDirectory) serveFrontend(app, clientDirectory, config.firebaseAuthOrigin);
   app.use(handleError);
   return app;
 }

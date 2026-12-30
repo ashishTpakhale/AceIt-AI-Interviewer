@@ -1,35 +1,82 @@
-# Deploy AceIt
+# Deploy AceIt on Render Free
 
-Use Node.js 24 and a MongoDB replica set or sharded cluster that supports multi-document transactions. The API checks database connectivity, topology, and indexes before listening.
+One Render Node web service serves the Vite build from `client/dist` and Express routes under `/api`. The production browser uses relative API URLs. Express serves SPA deep links such as `/interview` and `/report/<id>`, keeps API misses as JSON 404s, and caches Vite's hashed assets separately from the HTML.
 
-## Build and run
+## Web service settings
 
-1. Run `npm ci` and `npm run build` in `client`. Serve its `dist` directory with SPA fallback to `index.html` for browser routes.
-2. Run `npm ci --omit=dev` and `npm start` in `server`. For development, use `npm run dev` in each directory. The development frontend and API default to ports 5173 and 8000.
-3. Terminate HTTPS at the edge and forward `/api/*` to Express. Keep the Express port private. Preserve the browser `Origin` and forward the webhook body as received.
-4. Use `GET /healthz` for liveness and `GET /readyz` for readiness. Allow 45 seconds for graceful termination after SIGTERM.
-5. Configure edge body, connection, and rate limits in addition to the process-local limits. PDF uploads are capped at 5 MB and held briefly in memory. Resume extraction has page and text limits and writes no upload files to disk. Size the process for concurrent PDF processing. Use a shared rate limiter or edge quotas if multiple API replicas run.
-6. Configure the static frontend’s security headers at the host. Test any Content Security Policy with Firebase Google sign-in and Razorpay Checkout, including their popup, script, frame, and connection requirements.
+Use the repository-root `render.yaml` as a Blueprint, or create one **Web Service** manually with these settings. The Blueprint disables commit-triggered deploys for the service. Applying the Blueprint starts the first deploy. [Render Blueprint reference](https://render.com/docs/blueprint-spec)
 
-## Environment
+| Setting | Value |
+|---|---|
+| Repository and branch | `ashishTpakhale/AceIt-AI-Interviewer`, `release/render-free` |
+| Root directory | Repository root, leave the field blank |
+| Runtime | Node. Set `NODE_VERSION` to `>=24.16.0 <25`. |
+| Region and instance | Singapore, Free, one instance |
+| Build command | `npm ci --prefix client --include=dev && npm --prefix client run build && npm ci --prefix server --omit=dev` |
+| Start command | `npm --prefix server start` |
+| HTTP health check | `/readyz` |
+| Shutdown delay | 50 seconds. The app drains for up to 45 seconds. |
+| Auto-deploy | Off |
+| Persistent disk | None. The build ships with the service and resume uploads use memory. |
 
-| Location | Setting | Use |
-|---|---|---|
-| Client | `VITE_FIREBASE_APIKEY` | Firebase browser API key from the same project as the server. |
-| Client | `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_AUTH_DOMAIN` | Override the existing Firebase project or auth domain for staging or a different project. Register the frontend domain in Firebase Auth and enable Google sign-in. |
-| Client | `VITE_RAZORPAY_KEY_ID` | Public checkout key ID. Use its matching server account and mode. |
-| Client | `VITE_API_BASE_URL` | Leave empty for production same-origin routing, or set an HTTPS API origin. Build client assets again when a Vite setting changes. |
-| Server | `NODE_ENV=production`, `PORT` | Enables Secure cookies. Set the host’s port if it differs from 8000. |
-| Server | `CLIENT_ORIGIN` | Exact frontend origin with no trailing slash. Production requires HTTPS. |
-| Server | `COOKIE_SAME_SITE` | Defaults to `lax`. Use `none` only for HTTPS deployments on different sites that require it. Test cookie restrictions in each supported browser. |
-| Server | `TRUST_PROXY_HOPS` | Defaults to 0. With a private API and a fixed proxy path, set the exact number of trusted hops and strip untrusted forwarding headers at the edge. |
-| Server | `MONGODB_URL` | MongoDB URI, with privileges to create the required indexes during deployment. |
-| Server | `JWT_SECRET` | Random secret of at least 32 characters. Rotate at cutover. |
-| Server | `FIREBASE_PROJECT_ID` | Project used by the frontend. Provide Application Default Credentials through the host identity or `GOOGLE_APPLICATION_CREDENTIALS` pointing to a mounted secret file. The identity needs Firebase Auth user lookup for revocation checks. |
-| Server | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Razorpay keys and a separate webhook secret. Deliver `payment.captured` or `order.paid`, `refund.processed`, `refund.failed`, and all six dispute events (`payment.dispute.created`, `payment.dispute.action_required`, `payment.dispute.under_review`, `payment.dispute.won`, `payment.dispute.lost`, and `payment.dispute.closed`) to `/api/payment/webhook`. Confirm automatic capture in the Razorpay dashboard. |
-| Server | `SARVAM_API_KEY`, `OPENROUTER_API_KEY`, `SARVAM_MODEL` | Configure one provider key. Sarvam wins if both exist. The model override applies only to Sarvam. |
+Leave `PORT` unset to use Render's assigned value, normally `10000`. The process binds to `0.0.0.0` and checks the client build, database connectivity, MongoDB topology, and indexes before listening. `/healthz` checks process liveness. `/readyz` returns 200 when the server is accepting traffic and MongoDB is connected, and 503 during disconnect or drain. [Render web services](https://render.com/docs/web-services) · [Render health checks](https://render.com/docs/health-checks)
 
-Keep private settings in the deployment secret store. Enable access controls and retention for candidate data and review the AI provider’s retention settings before sending resumes or interview answers.
+## Deploy from the release branch
+
+1. Create a staging Firebase project or Web app, an isolated Atlas database and database user, Razorpay Test Mode keys and a webhook secret, and a staging AI key. Create the Render environment group and upload the Firebase Admin secret file as described below.
+2. In the Render Dashboard, choose **New → Blueprint**, connect `ashishTpakhale/AceIt-AI-Interviewer`, select `release/render-free`, and use `render.yaml` as the path. Confirm the preview lists one Free web service in Singapore and the intended Firebase environment group. Enter the prompted values from the environment table and apply the Blueprint when ready. For a manual setup, choose **New → Web Service**, use the same branch and commands, link the group, and set the environment variables before deploying. [Render Blueprint setup](https://render.com/docs/infrastructure-as-code)
+3. Open the web service's **Connect → Outbound** list and add those CIDRs to the Atlas project IP access list. If the first deploy failed while Atlas was still blocking it, manually redeploy the same release after the allowlist takes effect. Keep `MONGODB_URL` pointed at the staging database through verification. [Render outbound IPs](https://render.com/docs/outbound-ip-addresses)
+4. Use the final HTTPS hostname for the Firebase authorized domain and the Razorpay Test Mode webhook. Follow the subscriptions and smoke checks below.
+
+## Free instance limits
+
+The Free instance has 512 MB of RAM and 0.1 CPU. Check Render's memory and CPU metrics with concurrent staging interviews and representative PDF uploads before relying on it for regular traffic. Resume parsing uses memory, and larger uploads or simultaneous parsing can raise memory usage. [Render compute plans](https://render.com/docs/compute-plans)
+
+Render spins down a Free service after 15 minutes without inbound traffic. Waking the service takes about a minute. Expect the first page or API call after idle to be slower. Verify that Razorpay retries a delivery that times out during wake-up and that the credited balance reconciles once. Use the Razorpay delivery logs and settlement records to investigate missed events. [Render Free limits](https://render.com/docs/free) · [Razorpay delivery guidance](https://razorpay.com/docs/webhooks/best-practices)
+
+The local filesystem is ephemeral and Free services cannot attach persistent disks. Files written at runtime disappear on restart, redeploy, or spin-down. The Vite assets come from the build, resumes are processed in memory, Firebase credentials come from the mounted secret file, and MongoDB holds accounts, sessions, interviews, and payment records. Monitor the workspace's Free instance hours, build minutes, and outbound bandwidth. [Render Free limits](https://render.com/docs/free)
+
+## Environment and secret files
+
+Before applying the Blueprint, create a Render environment group named `aceit-firebase-admin` in the same workspace. Upload the Firebase service-account JSON to that group as a **Secret File** named `firebase-service-account.json`. The Blueprint links the group so the file is mounted for the first deploy. For manual setup, link that group or attach the file directly to the service. The app validates the credential file and its project at startup. Render makes it available at `/etc/secrets/firebase-service-account.json`. [Render environment variables and secret files](https://render.com/docs/configure-environment-variables)
+
+Set the following values in the service's **Environment**. For an existing service, choose **Save only** until you're ready to deploy manually. Rebuild when a browser-facing value changes.
+
+| Setting | Value or purpose |
+|---|---|
+| `NODE_ENV` | `production`. Enables Secure, HttpOnly session cookies. |
+| `PORT` | Supplied by Render. |
+| `CLIENT_ORIGIN` | Optional on Render. Defaults to `RENDER_EXTERNAL_URL`. For a custom domain, set the exact canonical HTTPS origin, with no path or trailing slash. Use that same domain in Firebase and Razorpay, and redirect secondary hosts to it. |
+| `COOKIE_SAME_SITE` | `lax` for this same-origin service. |
+| `TRUST_PROXY_HOPS` | `1` in the Blueprint. This trusts the final proxy hop. Verify per-IP limits through the actual Render ingress before launch, especially if another proxy is added. |
+| `MONGODB_URL` | Secret Atlas SRV URI with an explicit application database. |
+| `JWT_SECRET` | Generated by the Blueprint. For manual setup, supply a random secret of at least 32 characters and keep it stable across deploys. Rotation invalidates sessions. |
+| `FIREBASE_PROJECT_ID` | Firebase project ID for the server and production browser build. |
+| `GOOGLE_APPLICATION_CREDENTIALS` | `/etc/secrets/firebase-service-account.json`. |
+| `VITE_FIREBASE_APIKEY` | Public Firebase Web API key from that project. Required for the build. |
+| `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_AUTH_DOMAIN` | Optional. A project override must match `FIREBASE_PROJECT_ID`. Leave the auth domain unset to use `<project>.firebaseapp.com` with the existing Google popup flow. Use a custom auth hostname only if it actually serves Firebase's auth handler. |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | Matching Razorpay **Test Mode** credentials for the initial deployment. The build uses the key ID for Checkout. |
+| `VITE_RAZORPAY_KEY_ID` | Optional while building on Render. It must match `RAZORPAY_KEY_ID` if supplied. |
+| `RAZORPAY_WEBHOOK_SECRET` | Separate Test Mode webhook signing secret. |
+| `RAZORPAY_TEST_MODE_ONLY` | Set to `true`, as in the Blueprint. Both the build and server require an `rzp_test_` key ID. |
+| `OPENROUTER_API_KEY` or `SARVAM_API_KEY` | Configure one AI provider key. The Blueprint prompts for OpenRouter. In a manual setup, Sarvam can be used instead. Sarvam takes precedence if both are set. |
+| `SARVAM_MODEL` | Optional override for Sarvam. |
+| `VITE_API_BASE_URL` | Optional for the Vite development server. Production uses same-origin URLs. |
+
+The browser API key, Firebase project ID and Razorpay key ID are public configuration. Store the database URI, JWT secret, Firebase Admin JSON, Razorpay secrets and AI keys in Render's environment or Secret Files. Keep those secrets out of `VITE_` variables and use credentials and databases dedicated to staging. [Render default variables](https://render.com/docs/environment-variables) · [Firebase API key guidance](https://firebase.google.com/docs/projects/api-keys)
+
+The proxy setting follows Render's Express example for the public service. Validate client IP resolution before changing the hop count or adding another ingress. [Render Express proxy guidance](https://render.com/articles/how-to-implement-authentication-and-authorization)
+
+## External services
+
+1. **MongoDB Atlas.** Choose a transaction-capable Atlas replica set or sharded cluster, preferably near Singapore. Give a dedicated database user read/write access to the application database, including index creation. Use a TLS SRV URI with an explicit database name such as `aceit_staging`, and percent-encode special characters in the username and password. In Atlas Network Access, allowlist the service's outbound CIDRs. Verify that the service reaches the intended database, creates indexes, and completes an interview debit and payment reconciliation transaction on staging. [Atlas IP access list](https://www.mongodb.com/docs/atlas/security/ip-access-list/) · [MongoDB connection string options](https://www.mongodb.com/docs/manual/reference/connection-string-options/) · [MongoDB transaction requirements](https://www.mongodb.com/docs/manual/core/transactions-production-consideration/)
+2. **Firebase Authentication.** Create or select the Web app and enable the Google provider. Add the final Render or custom hostname under **Authentication → Settings → Authorized domains**. Use the same Firebase project for the Web key and the Admin credential. Grant the service account Firebase Authentication Viewer (`roles/firebaseauth.viewer`) for the server's user lookup and revocation check. Verify that API key restrictions permit the app's deployed origin and Firebase Auth APIs. [Firebase authorized domains](https://firebase.google.com/docs/auth/faq-and-troubleshooting) · [Firebase Admin credentials](https://firebase.google.com/docs/admin/setup) · [Firebase Auth IAM roles](https://docs.cloud.google.com/iam/docs/roles-permissions/firebaseauth)
+3. **Razorpay.** In **Test Mode**, create the API keys, verify automatic capture, and register `https://<canonical-host>/api/payment/webhook`. Subscribe to `payment.captured` or `order.paid`, both `refund.processed` and `refund.failed`, and all six dispute events (`payment.dispute.created`, `payment.dispute.action_required`, `payment.dispute.under_review`, `payment.dispute.won`, `payment.dispute.lost`, and `payment.dispute.closed`). Give Razorpay the same webhook secret as the service. Preserve the raw request body and signature header through any proxy. Treat live-mode activation as a separate cutover. [Razorpay integration steps](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps) · [Refund events](https://razorpay.com/docs/webhooks/refunds) · [Dispute events](https://razorpay.com/docs/webhooks/disputes)
+4. **AI and resume uploads.** Configure provider quotas and retention for candidate data. The app limits AI requests to 12 concurrent per process and two per signed-in user, with route-specific rates and a 20-second provider timeout. PDFs are held in memory with a 5 MiB upload cap, a 12-page parse cap, and a bounded extraction budget. Monitor memory and provider latency in staging. Use shared rate limits before scaling to multiple instances.
+
+## Local development
+
+Copy each app's `.env.example` and fill in the local settings. Run `npm ci` and `npm run dev` in `server`, then in `client`. The API defaults to port 8000 and Vite to 5173. Use the same hostname in the browser and in `CLIENT_ORIGIN` for the session cookie and origin check. A local production-mode run uses the build and start commands above, a disposable replica set, and an HTTPS canonical origin. Browser sign-in with Secure cookies requires an HTTPS test origin.
 
 ## Data and checkout cutover
 
@@ -44,8 +91,8 @@ Reconciliation rounds the cumulative proportional deduction down to a whole cred
 
 ## Staging verification
 
-Use Firebase staging accounts and Razorpay test mode. Verify sign-in and legacy linking, revoked sessions, two-user interview isolation, resume analysis, text-only interviews, refresh during grading, lost checkout callbacks, duplicate webhook delivery, billing recovery, and proxy and cookie behavior. Confirm that the AI provider honors the configured timeout and output limits.
+After the manual staging deploy, open `/readyz`, reload `/history` or `/report/<id>` directly, and check that `/api/payment/plans` returns JSON. Sign in with a staging Google account and confirm a Secure, HttpOnly, SameSite=Lax cookie, a working popup, and an authenticated session after reload. Verify per-client rate limits from separate connections through the chosen hostname. Use sample PDFs and check successful analysis, rejection of oversized or non-PDF uploads, and memory usage under contention. Complete a test checkout and replay the captured webhook, then verify the balance changes once. Check the browser console for blocked Firebase or Razorpay requests under the production content security policy. Use a staging AI key to verify follow-up quality and provider limits.
 
-Run `npm test` in each app, `npm run lint` and `npm run build` in the client, and `npm audit` in both apps. For server transaction tests, set `TEST_MONGODB_URL` to a disposable replica set on `127.0.0.1`. Each run creates and removes its own randomly named test database.
+Run `render blueprints validate render.yaml`, `npm test` in each app, `npm run lint` and `npm run build` in the client, and `npm audit` in both apps. For server transaction tests, set `TEST_MONGODB_URL` to a disposable replica set on `127.0.0.1`. Each run creates and removes its own randomly named test database.
 
 Verify partial and full refunds and a test-mode lost dispute. Replay a reversal and confirm it has one credit effect. Use signed fixtures for live-only events, including a dispute won after an initial deduction. Check the spendable balance when the test account has already used the reversed credits. [Razorpay dispute testing](https://razorpay.com/docs/payments/disputes/test-integration)

@@ -1,0 +1,42 @@
+services:
+  - type: web
+    name: aceit-ai-interviewer
+    runtime: node
+    branch: release/render-free
+    region: singapore
+    plan: free
+    autoDeployTrigger: "off"
+    buildCommand: npm ci --prefix client --include=dev && npm --prefix client run build && npm ci --prefix server --omit=dev
+    startCommand: npm --prefix server start
+    healthCheckPath: /readyz
+    maxShutdownDelaySeconds: 50
+    envVars:
+      - fromGroup: aceit-firebase-admin
+      - key: NODE_VERSION
+        value: ">=24.16.0 <25"
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: COOKIE_SAME_SITE
+        value: lax
+      - key: MONGODB_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: VITE_FIREBASE_APIKEY
+        sync: false
+      - key: GOOGLE_APPLICATION_CREDENTIALS
+        value: /etc/secrets/firebase-service-account.json
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      - key: RAZORPAY_TEST_MODE_ONLY
+        value: "true"
+      - key: OPENROUTER_API_KEY
+        sync: false
