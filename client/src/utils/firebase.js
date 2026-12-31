@@ -1,6 +1,6 @@
 
 import { initializeApp } from "firebase/app";
-import {getAuth, GoogleAuthProvider} from "firebase/auth"
+import { getAuth, GoogleAuthProvider, signOut } from "firebase/auth";
 const projectId = import.meta.env.VITE_FIREBASE_PROJECT_ID || "aceit-2d401";
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_APIKEY,
@@ -14,4 +14,4 @@ const auth = getAuth(app);
 
 const provider = new GoogleAuthProvider()
 
-export {auth , provider}
+export { auth, provider, signOut };

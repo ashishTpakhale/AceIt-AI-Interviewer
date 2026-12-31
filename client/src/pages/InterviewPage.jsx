@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import PageLayout, { PageHeading, PageState } from "../components/PageLayout";
 import Step1SetUp from "../components/Step1SetUp";
-import Step2Interview from "../components/Step2Interview";
 import api, { isCanceled } from "../utils/api";
+
+const Step2Interview = lazy(() => import("../components/Step2Interview"));
 
 export default function InterviewPage() {
   const [params, setParams] = useSearchParams();
@@ -48,12 +49,14 @@ export default function InterviewPage() {
       );
     }
     return (
-      <Step2Interview
-        key={id}
-        interviewData={saved.interview}
-        freshStart={id === freshId}
-        onFinish={() => navigate("/report/" + id, { replace: true })}
-      />
+      <Suspense fallback={<PageState>Loading practice room…</PageState>}>
+        <Step2Interview
+          key={id}
+          interviewData={saved.interview}
+          freshStart={id === freshId}
+          onFinish={() => navigate("/report/" + id, { replace: true })}
+        />
+      </Suspense>
     );
   }
   return (

@@ -3,9 +3,7 @@ import { useDispatch, useSelector } from "react-redux";
 import { NavLink, Link, useNavigate } from "react-router-dom";
 import { BsCoin } from "react-icons/bs";
 import { HiOutlineLogout } from "react-icons/hi";
-import { signOut } from "firebase/auth";
 import api from "../utils/api";
-import { auth } from "../utils/firebase";
 import { setUserData } from "../redux/userSlice";
 import AuthModel from "./AuthModel";
 import Brand from "./Brand";
@@ -51,6 +49,7 @@ export default function Navbar() {
       dispatch(setUserData(null));
       setPanel(null);
       navigate("/");
+      const { auth, signOut } = await import("../utils/firebase");
       await signOut(auth);
     } catch (error) {
       setLogoutError(error.response?.data?.message || "Could not complete sign-out. Please retry.");

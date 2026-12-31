@@ -4,6 +4,7 @@ import PageLayout, { PageHeading } from '../components/PageLayout'
 import { useNavigate } from 'react-router-dom'
 import api, { isCanceled } from '../utils/api';
 import { readSessionValue, writeSessionValue } from '../utils/sessionStorage';
+import { loadRazorpayCheckout } from '../utils/razorpayCheckout';
 import { useDispatch, useSelector } from 'react-redux';
 import { setUserData } from '../redux/userSlice';
 function Pricing() {
@@ -127,9 +128,9 @@ function Pricing() {
         return
       }
       setPending(order)
-      if (!window.Razorpay) throw new Error("Checkout failed to load. Please retry.")
+      const Razorpay = await loadRazorpayCheckout()
       let verifying = false
-      const checkout = new window.Razorpay({
+      const checkout = new Razorpay({
         key: import.meta.env.VITE_RAZORPAY_KEY_ID,
         amount: order.amount,
         currency: order.currency,

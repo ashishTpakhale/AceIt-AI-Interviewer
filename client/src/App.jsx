@@ -1,15 +1,17 @@
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import Home from "./pages/Home";
-import Auth from "./pages/Auth";
-import InterviewPage from "./pages/InterviewPage";
-import InterviewHistory from "./pages/InterviewHistory";
-import InterviewReport from "./pages/InterviewReport";
-import Pricing from "./pages/Pricing";
+import LoadErrorBoundary from "./components/LoadErrorBoundary";
 import { PageState } from "./components/PageLayout";
 import api, { isCanceled } from "./utils/api";
 import { retrySession, setSessionUnavailable, setUserData } from "./redux/userSlice";
+
+const Home = lazy(() => import("./pages/Home"));
+const Auth = lazy(() => import("./pages/Auth"));
+const InterviewPage = lazy(() => import("./pages/InterviewPage"));
+const InterviewHistory = lazy(() => import("./pages/InterviewHistory"));
+const InterviewReport = lazy(() => import("./pages/InterviewReport"));
+const Pricing = lazy(() => import("./pages/Pricing"));
 
 function RequireSession({ children }) {
   const status = useSelector((state) => state.user.status);
@@ -24,6 +26,7 @@ function RequireSession({ children }) {
 }
 
 export default function App() {
+  const { pathname } = useLocation();
   const status = useSelector((state) => state.user.status);
   const dispatch = useDispatch();
   useEffect(() => {
@@ -38,13 +41,19 @@ export default function App() {
   }, [dispatch, status]);
 
   return (
-    <Routes>
-      <Route path="/" element={<Home />} />
-      <Route path="/auth" element={<Auth />} />
-      <Route path="/interview" element={<RequireSession><InterviewPage /></RequireSession>} />
-      <Route path="/history" element={<RequireSession><InterviewHistory /></RequireSession>} />
-      <Route path="/pricing" element={<Pricing />} />
-      <Route path="/report/:id" element={<RequireSession><InterviewReport /></RequireSession>} />
-    </Routes>
+    <LoadErrorBoundary key={pathname} fallback={
+      <PageState error onRetry={() => window.location.reload()}>Could not load this page.</PageState>
+    }>
+      <Suspense fallback={<PageState>Loading page…</PageState>}>
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/auth" element={<Auth />} />
+          <Route path="/interview" element={<RequireSession><InterviewPage /></RequireSession>} />
+          <Route path="/history" element={<RequireSession><InterviewHistory /></RequireSession>} />
+          <Route path="/pricing" element={<Pricing />} />
+          <Route path="/report/:id" element={<RequireSession><InterviewReport /></RequireSession>} />
+        </Routes>
+      </Suspense>
+    </LoadErrorBoundary>
   );
 }
