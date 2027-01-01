@@ -212,7 +212,7 @@ main:focus { outline: none; }
 .question-feedback { margin-top: 11px; border-radius: 8px; background: #edf3e9; color: var(--green-dark); padding: 11px 13px; }
 .question-feedback p { color: var(--muted); margin-top: 3px; font-size: .9rem; line-height: 1.6; }
 
-.pricing-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+.pricing-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
 .plan-card { display: flex; flex-direction: column; }
 .plan-selected { border-color: #6c9777; box-shadow: inset 0 3px 0 #6c9777; }
 .plan-heading { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 7px; }
@@ -223,8 +223,8 @@ main:focus { outline: none; }
 .plan-features svg { flex: none; color: var(--green); font-size: 1rem; }
 .plan-card .button { margin-top: auto; }
 
-@media (max-width: 900px) {
-  .pricing-grid { gap: 12px; }
+@media (max-width: 1050px) {
+  .pricing-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 }
 
 @media (max-width: 690px) {

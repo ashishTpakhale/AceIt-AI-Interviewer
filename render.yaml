@@ -29,6 +29,14 @@ services:
         sync: false
       - key: GOOGLE_APPLICATION_CREDENTIALS
         value: /etc/secrets/firebase-service-account.json
+      - key: RAZORPAY_MODE
+        value: test
+      - key: RAZORPAY_ACCOUNT_ID
+        sync: false
+      - key: RAZORPAY_ENABLE_LIVE
+        value: "false"
+      - key: RAZORPAY_CHECKOUT_ACCESS
+        value: closed
       - key: RAZORPAY_KEY_ID
         sync: false
       - key: RAZORPAY_KEY_SECRET

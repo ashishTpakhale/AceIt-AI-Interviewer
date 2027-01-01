@@ -8,6 +8,7 @@ import mongoose from "mongoose";
 import { createApp } from "./app.js";
 import connectDb, { MongoStartupError } from "./config/connectDb.js";
 import { readConfig } from "./config/runtime.js";
+import { assertPaymentEnvironment, PaymentStartupError } from "./config/paymentEnvironment.js";
 import { validateFirebaseServiceAccount } from "./services/firebase.service.js";
 
 async function start() {
@@ -66,6 +67,7 @@ async function start() {
   });
   try {
     await connectDb(process.env.MONGODB_URL);
+    await assertPaymentEnvironment(config.payment);
     if (stopping) {
       await mongoose.disconnect();
       return;
@@ -75,7 +77,7 @@ async function start() {
       () => console.log(`AceIt listening on port ${config.port}.`));
   } catch (error) {
     if (!stopping) {
-      console.error(error instanceof MongoStartupError ? error.message : "AceIt startup failed.");
+      console.error((error instanceof MongoStartupError || error instanceof PaymentStartupError) ? error.message : "AceIt startup failed.");
       process.exitCode = 1;
       shutdown();
     }

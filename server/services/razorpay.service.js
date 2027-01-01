@@ -18,9 +18,29 @@ async function request(path, body) {
   throw new HttpError(502, "The payment provider could not complete the request.");
 }
 
+async function findOrders(receipt, attemptedAt) {
+  const initial = await request(`orders?${new URLSearchParams({ receipt, count: "2" })}`);
+  if (!attemptedAt || !Array.isArray(initial.items) || initial.items.length > 0) return initial;
+
+  // Sandbox receipt searches can miss orders that are visible in the time-window listing.
+  const seconds = Math.floor(attemptedAt.getTime() / 1000);
+  const window = new URLSearchParams({
+    from: String(seconds - 120),
+    to: String(seconds + 120),
+    count: "100",
+  });
+  const recent = await request(`orders?${window}`);
+  if (!Array.isArray(recent.items) || recent.items.length >= 100) {
+    throw new HttpError(502, "Checkout lookup requires reconciliation.");
+  }
+  return { items: recent.items.filter((item) => item?.receipt === receipt) };
+}
+
 export default {
+  fetchOrder: (id) => request(`orders/${encodeURIComponent(id)}`),
+  fetchRefunds: (id) => request(`payments/${encodeURIComponent(id)}/refunds?count=100`),
   createOrder: (details) => request("orders", details),
-  findOrders: (receipt) => request(`orders?${new URLSearchParams({ receipt, count: "2" })}`),
+  findOrders,
   fetchOrderPayments: (id) => request(`orders/${encodeURIComponent(id)}/payments`),
   fetchPayment: (id) => request(`payments/${encodeURIComponent(id)}`),
 };

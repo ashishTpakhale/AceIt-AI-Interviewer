@@ -10,6 +10,7 @@ import User from "../models/user.model.js";
 import Session from "../models/session.model.js";
 import { createApp } from "../app.js";
 import { createSessionToken } from "../config/token.js";
+import { assertPaymentEnvironment } from "../config/paymentEnvironment.js";
 import { findGoogleAccount } from "../services/accounts.js";
 import { paymentHandlers } from "../controllers/payment.controller.js";
 import { startInterview } from "../services/interviewCredits.js";
@@ -17,7 +18,7 @@ import { beginQuestion, completeInterview, recordAnswer } from "../services/inte
 import { interviewHistory } from "../services/interviewHistory.js";
 import { generateInterviewQuestions } from "../services/interviewAi.js";
 import { introductionQuestion } from "../services/interviewPlan.js";
-import { fulfillPayment, plans, provisionOrder, reserveOrder } from "../services/payments.js";
+import { fulfillPayment, offerRemaining, plans, provisionOrder, reserveOrder } from "../services/payments.js";
 import fallback from "./fixtures/adaptiveQuestions.json" with { type: "json" };
 
 const uri = process.env.TEST_MONGODB_URL;
@@ -25,10 +26,16 @@ const database = "aceit_test_" + randomUUID().replaceAll("-", "");
 const questions = ["One", "Two", "Three", "Four", "Five"].map((number) =>
   ({ question: `Question ${number}?`, difficulty: "easy", timeLimit: 60 }));
 const newUser = (credits = 100) => User.create({ email: `${randomUUID()}@gmail.com`, name: "Test", credits });
-const newOrder = (userId) => reserveOrder(userId, randomUUID(), plans[0]);
+const historicalBasic = { ...plans[0], amount: 10_000 };
+const newOrder = (userId) => reserveOrder(userId, randomUUID(), historicalBasic);
+const remoteOrder = (order, status = "paid") => ({
+  id: order.razorpayOrderId, amount: order.amountPaise, currency: order.currency,
+  receipt: `aceit_${order._id}`, status, amount_paid: status === "paid" ? order.amountPaise : 0,
+  amount_due: status === "paid" ? 0 : order.amountPaise,
+});
 const captured = (order) => ({
   id: "pay_Test", order_id: order.razorpayOrderId, status: "captured", amount: order.amountPaise,
-  currency: order.currency, amount_refunded: 0,
+  currency: order.currency, amount_refunded: 0, captured: true,
 });
 
 async function reversalCheckout({ credits = 100, paid = true } = {}) {
@@ -38,7 +45,10 @@ async function reversalCheckout({ credits = 100, paid = true } = {}) {
   await order.save();
   const payment = { ...captured(order), id: "pay_" + order.id, captured: true };
   if (paid) await fulfillPayment(order, payment);
-  const handler = paymentHandlers({ fetchPayment: async () => ({ ...payment }) });
+  const handler = paymentHandlers({
+    fetchPayment: async () => ({ ...payment }),
+    fetchOrder: async (id) => remoteOrder(await Payment.findOne({ razorpayOrderId: id })),
+  });
   const secret = "test-payment-reversals";
   process.env.RAZORPAY_WEBHOOK_SECRET = secret;
   async function deliver(event, entity, created_at = 1700000000, validSignature = true) {
@@ -80,6 +90,54 @@ describe("isolated replica set", { skip: !uri && "Set TEST_MONGODB_URL to a disp
     assert.equal(await User.countDocuments({ firebaseUid: claims.uid }), 1);
   });
 
+  test("binds an empty sandbox database and rejects a different merchant or mode", async () => {
+    await assert.rejects(assertPaymentEnvironment({ mode: "live", accountId: "acc_One" }), /not bound/);
+    await assertPaymentEnvironment({ mode: "test", accountId: "acc_One" });
+    await assertPaymentEnvironment({ mode: "test", accountId: "acc_One" });
+    await assert.rejects(assertPaymentEnvironment({ mode: "live", accountId: "acc_One" }), /does not match/);
+    await assert.rejects(assertPaymentEnvironment({ mode: "test", accountId: "acc_Two" }), /does not match/);
+  });
+
+  test("reserves at most three offer slots and treats retries and refunds as the original purchase", async () => {
+    const user = await newUser();
+    const offer = plans.find(({ id }) => id === "offer");
+    let first;
+    assert.equal(await offerRemaining(user._id), 3);
+    for (let index = 0; index < 3; index++) {
+      const requests = Array.from({ length: 6 }, () => randomUUID());
+      const attempts = await Promise.allSettled(requests.map((key) => reserveOrder(user._id, key, offer)));
+      const winners = attempts.filter(({ status }) => status === "fulfilled");
+      assert.equal(winners.length, 1);
+      const order = winners[0].value;
+      assert.equal(order.amountPaise, 3900);
+      assert.equal(order.credits, 50);
+      assert.equal(order.offerSlot, index + 1);
+      assert.equal(await offerRemaining(user._id), 3 - index);
+      assert.equal((await reserveOrder(user._id, order.requestId, offer)).id, order.id);
+      order.razorpayOrderId = "order_" + order.id;
+      await order.save();
+      const payment = { ...captured(order), id: "pay_" + order.id };
+      await Promise.all([fulfillPayment(order, payment), fulfillPayment(order, payment)]);
+      if (!first) first = { order, payment };
+    }
+    assert.equal(await offerRemaining(user._id), 0);
+    assert.equal((await User.findById(user._id)).credits, 250);
+    await assert.rejects(reserveOrder(user._id, randomUUID(), offer), { status: 409 });
+    const { order, payment } = first;
+    const event = Buffer.from(JSON.stringify({ event: "refund.processed", payload: {
+      refund: { entity: { id: "rfnd_OfferFull", payment_id: payment.id, status: "processed", currency: "INR", amount: 3900 } },
+    } }));
+    process.env.RAZORPAY_WEBHOOK_SECRET = "test-offer-refund-signing-secret";
+    const signature = createHmac("sha256", process.env.RAZORPAY_WEBHOOK_SECRET).update(event).digest("hex");
+    const provider = { fetchPayment: async () => ({ ...payment, status: "refunded", amount_refunded: 3900 }) };
+    await paymentHandlers(provider).webhook({ body: event, get: () => signature }, { sendStatus: (value) => assert.equal(value, 204) });
+    assert.equal(await offerRemaining(user._id), 0);
+    assert.equal((await User.findById(user._id)).credits, 200);
+    assert.equal((await Payment.findById(order.id)).offerSlot, 1);
+    await assert.rejects(reserveOrder(user._id, randomUUID(), offer), { status: 409 });
+    assert.equal((await reserveOrder((await newUser())._id, randomUUID(), offer)).offerSlot, 1);
+  });
+
   test("recovers a lost order response using the same receipt and rejects a competing checkout", async () => {
     const user = await newUser();
     const order = await newOrder(user._id);
@@ -87,8 +145,12 @@ describe("isolated replica set", { skip: !uri && "Set TEST_MONGODB_URL to a disp
     await assert.rejects(newOrder(user._id), { status: 409 });
     let remote;
     let creations = 0;
+    let visible = false;
     const provider = {
-      findOrders: async () => ({ items: remote ? [remote] : [] }),
+      findOrders: async (_receipt, attemptedAt) => {
+        if (creations > 0) assert(attemptedAt instanceof Date);
+        return { items: visible ? [remote] : [] };
+      },
       async createOrder(details) {
         creations++;
         remote = { id: "order_Recovered", ...details };
@@ -96,6 +158,9 @@ describe("isolated replica set", { skip: !uri && "Set TEST_MONGODB_URL to a disp
       },
     };
     await assert.rejects(provisionOrder(order, provider), /Response lost/);
+    await assert.rejects(provisionOrder(order, provider), { status: 409 });
+    assert.equal(creations, 1);
+    visible = true;
     const recovered = await provisionOrder(order, provider);
     assert.equal(recovered.razorpayOrderId, "order_Recovered");
     assert.equal(creations, 1);
@@ -108,8 +173,10 @@ describe("isolated replica set", { skip: !uri && "Set TEST_MONGODB_URL to a disp
     const winner = outcomes.findIndex(({ status }) => status === "fulfilled");
     assert.notEqual(winner, -1);
     assert.equal(outcomes[winner].value.planId, plans[winner].id);
-    assert.equal(outcomes[1 - winner].status, "rejected");
-    assert.equal(outcomes[1 - winner].reason.status, 409);
+    for (const outcome of outcomes.filter((_, index) => index !== winner)) {
+      assert.equal(outcome.status, "rejected");
+      assert.equal(outcome.reason.status, 409);
+    }
     assert.equal(await Payment.countDocuments({ userId: user._id, requestId }), 1);
   });
 
@@ -125,7 +192,7 @@ describe("isolated replica set", { skip: !uri && "Set TEST_MONGODB_URL to a disp
     await assert.rejects(fulfillPayment(order, { ...payment, status: "authorized" }), { status: 409 });
     assert.equal((await User.findById(user._id)).credits, 100);
 
-    const handler = paymentHandlers({ fetchPayment: async () => payment });
+    const handler = paymentHandlers({ fetchPayment: async () => payment, fetchOrder: async () => remoteOrder(order) });
     process.env.RAZORPAY_KEY_SECRET = "test-payment-secret";
     process.env.RAZORPAY_WEBHOOK_SECRET = "test-payment-webhook";
     const sign = (content, secret) => createHmac("sha256", secret).update(content).digest("hex");
@@ -138,12 +205,93 @@ describe("isolated replica set", { skip: !uri && "Set TEST_MONGODB_URL to a disp
     const event = Buffer.from(JSON.stringify({ event: "payment.captured", payload: { payment: { entity: payment } } }));
     const webhook = { body: event, get: () => sign(event, process.env.RAZORPAY_WEBHOOK_SECRET) };
     await Promise.all([
-      handler.verifyPayment({ userId: user._id, body }, { json: (result) => assert.equal(result.user.credits, 250) }),
+      handler.verifyPayment({ userId: user._id, body }, { status: (status) => { assert.equal(status, 200); return { json: (result) => assert.equal(result.user.credits, 250) }; } }),
       handler.webhook(webhook, { sendStatus: (status) => assert.equal(status, 204) }),
     ]);
     await handler.webhook(webhook, { sendStatus: (status) => assert.equal(status, 204) });
     assert.equal((await User.findById(user._id)).credits, 250);
     assert.equal((await Payment.findById(order._id)).active, false);
+  });
+
+  test("the payment HTTP routes enforce origin and ownership and recover refunded captures once", async (t) => {
+    const [owner, stranger] = await Promise.all([newUser(), newUser()]);
+    process.env.JWT_SECRET = "test-only-local-payment-http-session-key";
+    const tokenFor = async (user) => {
+      const { id, token, expiresAt } = createSessionToken(user._id);
+      await Session.create({ _id: id, userId: user._id, expiresAt });
+      return "token=" + token;
+    };
+    const [cookie, wrongCookie] = await Promise.all([tokenFor(owner), tokenFor(stranger)]);
+    const order = await newOrder(owner._id);
+    order.razorpayOrderId = "order_" + order.id;
+    await order.save();
+    let providerPayment = { ...captured(order), id: "pay_" + order.id, status: "failed", captured: false };
+    let providerOrder = remoteOrder(order, "attempted");
+    let refunds = [];
+    const provider = {
+      fetchOrder: async () => providerOrder,
+      fetchOrderPayments: async () => ({ items: [providerPayment] }),
+      fetchRefunds: async () => ({ items: refunds }),
+    };
+    const origin = "https://example.test";
+    const app = createApp({ origin, payment: { keyId: "rzp_test_Local123", accountId: "acc_Local123" } }, () => true, undefined, provider);
+    const server = app.listen(0, "127.0.0.1");
+    t.after(() => server.close());
+    await once(server, "listening");
+    const request = (path, body, session = cookie, source = origin, requestId = order.requestId) =>
+      fetch(`http://127.0.0.1:${server.address().port}/api/payment/${path}`, {
+        method: body ? "POST" : "GET",
+        headers: { Cookie: session, Origin: source, "Content-Type": "application/json", "Idempotency-Key": requestId },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    const recovery = { requestId: order.requestId };
+    const closed = paymentHandlers(provider, { mode: "live" });
+    const pilot = paymentHandlers(provider, { mode: "live", checkout: "pilot", pilotUserId: owner.id });
+    const checkoutRequest = { userId: owner.id, body: { planId: "basic" }, get: () => order.requestId };
+    await assert.rejects(closed.createOrder(checkoutRequest, {}), { status: 403 });
+    await assert.rejects(closed.recoverOrder({ userId: owner.id, body: recovery }, {}), { status: 403 });
+    await assert.rejects(pilot.createOrder(checkoutRequest, {}), { status: 403 });
+    await assert.rejects(pilot.createOrder({
+      ...checkoutRequest, userId: stranger.id, body: { planId: "offer" },
+    }, {}), { status: 403 });
+    assert.equal((await request("pending", null, "")).status, 401);
+    assert.equal((await request("recover", recovery, cookie, "https://foreign.test")).status, 403);
+    assert.equal((await request("recover", recovery, wrongCookie)).status, 404);
+    assert.equal((await request("order", { planId: "basic", credits: 999 })).status, 400);
+    assert.deepEqual((await (await request("plans")).json()).map(({ amount, credits }) => [amount, credits]),
+      [[9900, 150], [49900, 650], [3900, 50]]);
+    const retry = await (await request("order", { planId: "basic" })).json();
+    assert.equal(retry.stage, "ready");
+    assert.equal(retry.amount, 10000);
+    assert.equal(retry.keyId, "rzp_test_Local123");
+    assert.equal(retry.id, order.razorpayOrderId);
+
+    providerPayment = { ...providerPayment, status: "authorized" };
+    assert.equal((await (await request("recover", recovery)).json()).stage, "awaiting_capture");
+    providerPayment = { ...providerPayment, status: "captured", captured: true, amount_refunded: 4000 };
+    providerOrder = { ...remoteOrder(order), currency: "USD" };
+    assert.equal((await request("recover", recovery)).status, 502);
+    assert.equal((await User.findById(owner._id)).credits, 100);
+    providerOrder = remoteOrder(order);
+    refunds = [{ id: "rfnd_Missing", amount: 4000, currency: "INR", payment_id: providerPayment.id, status: "pending" }];
+    assert.equal((await (await request("recover", recovery)).json()).stage, "reconciling");
+    assert.equal((await User.findById(owner._id)).credits, 100);
+
+    refunds = [{ ...refunds[0], status: "processed" }];
+    const results = await Promise.all([request("recover", recovery), request("recover", recovery)]);
+    for (const result of results) {
+      assert.equal(result.status, 200);
+      assert.equal((await result.json()).user.credits, 190);
+    }
+    assert.equal((await User.findById(owner._id)).credits, 190);
+    assert.equal((await User.findById(stranger._id)).credits, 100);
+    assert.equal((await Payment.findById(order._id)).refunds.length, 1);
+    await closed.recoverOrder({ userId: owner.id, body: recovery }, {
+      json: (result) => assert.equal(result.user.credits, 190),
+    });
+
+    const limited = await Promise.all(Array.from({ length: 12 }, () => request("recover", recovery)));
+    assert(limited.some(({ status }) => status === 429));
   });
 
   test("rolls back payment state when the associated account is missing", async () => {
@@ -305,6 +453,7 @@ describe("isolated replica set", { skip: !uri && "Set TEST_MONGODB_URL to a disp
     Object.assign(payment, nextPayment);
     await deliver("refund.processed", { id: "rfnd_Next", status: "processed", amount: 4000 });
     assert.equal((await User.findById(user._id)).creditDebt, 60);
+    assert.ok((await Payment.findById(next._id)).reconciliationRequiredAt instanceof Date);
     await assert.rejects(startInterview({
       userId: user._id, requestId: randomUUID(), role: "Developer", experience: "2", mode: "HR",
       generate: async () => assert.fail("No spendable credits"),

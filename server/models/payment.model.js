@@ -9,6 +9,7 @@ const disputeSchema = new mongoose.Schema({
     id: String,
     amountPaise: Number,
     resolved: Boolean,
+    status: String,
     eventTime: Number,
 }, { _id: false });
 
@@ -28,7 +29,10 @@ const paymentSchema = new mongoose.Schema({
     currency: String,
     active: Boolean,
     provisioningUntil: Date,
+    providerCreateStartedAt: Date,
     paidAt: Date,
+    offerSlot: { type: Number, min: 1, max: 3 },
+    reconciliationRequiredAt: Date,
     refunds: [refundSchema],
     disputes: [disputeSchema],
     revokedCredits: Number,
@@ -44,6 +48,9 @@ paymentSchema.index({ userId: 1, requestId: 1 }, {
 });
 paymentSchema.index({ userId: 1, active: 1 }, {
     unique: true, partialFilterExpression: { active: true },
+});
+paymentSchema.index({ userId: 1, offerSlot: 1 }, {
+    unique: true, partialFilterExpression: { offerSlot: { $type: "number" } },
 });
 for (const field of ["razorpayOrderId", "razorpayPaymentId"]) {
     paymentSchema.index({ [field]: 1 }, {

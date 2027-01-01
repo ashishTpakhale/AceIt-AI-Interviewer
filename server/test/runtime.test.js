@@ -11,14 +11,16 @@ import { validateFirebaseServiceAccount } from "../services/firebase.service.js"
 
 const env = {
   MONGODB_URL: "mongodb://127.0.0.1:27845/", JWT_SECRET: "long-development-test-secret-only",
-  FIREBASE_PROJECT_ID: "project-demo", RAZORPAY_KEY_ID: "test-id", RAZORPAY_KEY_SECRET: "test-key",
-  RAZORPAY_WEBHOOK_SECRET: "test-webhook", OPENROUTER_API_KEY: "test-ai-key",
+  FIREBASE_PROJECT_ID: "project-demo", RAZORPAY_MODE: "test", RAZORPAY_ACCOUNT_ID: "acc_Local123",
+  RAZORPAY_KEY_ID: "rzp_test_Local123", RAZORPAY_KEY_SECRET: "test-api-key-secret",
+  RAZORPAY_WEBHOOK_SECRET: "test-webhook-separate-signing-secret", OPENROUTER_API_KEY: "test-ai-key",
 };
 
 test("validates required configuration and agrees on the development port", () => {
   assert.deepEqual(readConfig(env), {
     port: 8000, origin: "http://localhost:5173", production: false, proxyHops: 0,
     firebaseAuthOrigin: "https://project-demo.firebaseapp.com",
+    payment: { mode: "test", keyId: env.RAZORPAY_KEY_ID, accountId: env.RAZORPAY_ACCOUNT_ID, checkout: "public", pilotUserId: undefined },
   });
   assert.throws(() => readConfig({ ...env, JWT_SECRET: "short" }), /JWT_SECRET/);
   assert.throws(() => readConfig({ ...env, JWT_SECRET: "replace_with_a_random_secret_at_least_32_characters" }), /JWT_SECRET/);
@@ -59,7 +61,20 @@ test("requires an exact HTTPS origin, valid proxy configuration and real Firebas
 test("the Test Mode restriction rejects live Razorpay keys at startup", () => {
   const release = { ...env, RAZORPAY_TEST_MODE_ONLY: "true", RAZORPAY_KEY_ID: "rzp_test_Local123" };
   assert.doesNotThrow(() => readConfig(release));
-  assert.throws(() => readConfig({ ...release, RAZORPAY_KEY_ID: "rzp_live_Local123" }), /Test Mode/);
+  assert.throws(() => readConfig({ ...release, RAZORPAY_KEY_ID: "rzp_live_Local123" }), /RAZORPAY_MODE/);
+  const live = { ...release, RAZORPAY_MODE: "live", RAZORPAY_ENABLE_LIVE: "true", RAZORPAY_KEY_ID: "rzp_live_Local123",
+    NODE_ENV: "production", CLIENT_ORIGIN: "https://example.test" };
+  assert.throws(() => readConfig(live), /Test Mode lock/);
+  assert.throws(() => readConfig({ ...live, RAZORPAY_TEST_MODE_ONLY: "false", RAZORPAY_ENABLE_LIVE: "" }), /ENABLE_LIVE/);
+  assert.throws(() => readConfig({ ...live, RAZORPAY_TEST_MODE_ONLY: "false", NODE_ENV: "development" }), /production/);
+  assert.equal(readConfig({ ...live, RAZORPAY_TEST_MODE_ONLY: "false" }).payment.mode, "live");
+  const pilot = { ...live, RAZORPAY_TEST_MODE_ONLY: "false", RAZORPAY_CHECKOUT_ACCESS: "pilot" };
+  assert.equal(readConfig({ ...pilot, RAZORPAY_CHECKOUT_ACCESS: undefined }).payment.checkout, "closed");
+  assert.throws(() => readConfig(pilot), /RAZORPAY_PILOT_USER_ID/);
+  assert.equal(readConfig({ ...pilot, RAZORPAY_PILOT_USER_ID: "0123456789abcdef01234567" }).payment.checkout, "pilot");
+  assert.throws(() => readConfig({ ...env, RAZORPAY_MODE: "" }), /RAZORPAY_MODE/);
+  assert.throws(() => readConfig({ ...env, RAZORPAY_ACCOUNT_ID: "invalid" }), /RAZORPAY_ACCOUNT_ID/);
+  assert.throws(() => readConfig({ ...env, RAZORPAY_WEBHOOK_SECRET: env.JWT_SECRET }), /RAZORPAY_WEBHOOK_SECRET/);
 });
 
 test("validates the Render service-account file and project without contacting Firebase", async (t) => {
@@ -166,11 +181,13 @@ test("production webhook validates the raw signed body without a browser Origin"
     else process.env.RAZORPAY_WEBHOOK_SECRET = prior;
   });
   await once(server, "listening");
-  const body = '{ "event": "payment.authorized" }';
+  const body = '{ "event": "payment.authorized", "account_id": "acc_Local123" }';
   const signature = createHmac("sha256", secret).update(body).digest("hex");
-  const post = (payload) => fetch(`http://127.0.0.1:${server.address().port}/api/payment/webhook`, {
-    method: "POST", body: payload, headers: { "Content-Type": "application/json", "X-Razorpay-Signature": signature },
+  const post = (payload, signed = signature) => fetch(`http://127.0.0.1:${server.address().port}/api/payment/webhook`, {
+    method: "POST", body: payload, headers: { "Content-Type": "application/json", "X-Razorpay-Signature": signed },
   });
   assert.equal((await post(body)).status, 204);
-  assert.equal((await post('{"event":"payment.authorized"}')).status, 400);
+  assert.equal((await post('{"event":"payment.authorized","account_id":"acc_Local123"}')).status, 400);
+  const otherAccount = body.replace("acc_Local123", "acc_Different");
+  assert.equal((await post(otherAccount, createHmac("sha256", secret).update(otherAccount).digest("hex"))).status, 400);
 });

@@ -10,7 +10,7 @@ export function readConfig(env = process.env) {
   const render = env.RENDER === "true";
   if (render && !production) throw new Error("NODE_ENV must be production on Render.");
   const required = ["MONGODB_URL", "JWT_SECRET", "FIREBASE_PROJECT_ID", "RAZORPAY_KEY_ID",
-    "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET"];
+    "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET", "RAZORPAY_MODE", "RAZORPAY_ACCOUNT_ID"];
   const missing = required.filter((key) => !env[key]?.trim());
   const configuredOrigin = env.CLIENT_ORIGIN || (production && env.RENDER_EXTERNAL_URL);
   if (production && !configuredOrigin) missing.push("CLIENT_ORIGIN or RENDER_EXTERNAL_URL");
@@ -21,8 +21,35 @@ export function readConfig(env = process.env) {
     throw new Error("JWT_SECRET must be a generated secret of at least 32 characters.");
   }
   if (!/^mongodb(?:\+srv)?:\/\//i.test(env.MONGODB_URL)) throw new Error("MONGODB_URL must be a MongoDB URI.");
-  if (env.RAZORPAY_TEST_MODE_ONLY === "true" && !/^rzp_test_[A-Za-z0-9]+$/.test(env.RAZORPAY_KEY_ID)) {
-    throw new Error("RAZORPAY_KEY_ID must be a Razorpay Test Mode key ID.");
+  const mode = env.RAZORPAY_MODE;
+  const checkout = env.RAZORPAY_CHECKOUT_ACCESS ?? (mode === "live" ? "closed" : "public");
+  const pilotUserId = env.RAZORPAY_PILOT_USER_ID;
+  if (!["closed", "pilot", "public"].includes(checkout)) {
+    throw new Error("RAZORPAY_CHECKOUT_ACCESS must be closed, pilot, or public.");
+  }
+  if (checkout === "pilot" && (mode !== "live" || !/^[a-f0-9]{24}$/.test(pilotUserId ?? ""))) {
+    throw new Error("Pilot checkout requires live mode and a canonical RAZORPAY_PILOT_USER_ID.");
+  }
+  for (const key of ["RAZORPAY_ENABLE_LIVE", "RAZORPAY_TEST_MODE_ONLY"]) {
+    if (env[key] && !["true", "false"].includes(env[key])) throw new Error(`${key} must be true or false.`);
+  }
+  if (!["test", "live"].includes(mode)) throw new Error("RAZORPAY_MODE must be test or live.");
+  if (mode === "live" && (!production || env.RAZORPAY_ENABLE_LIVE !== "true" || env.RAZORPAY_TEST_MODE_ONLY === "true")) {
+    throw new Error("Live Razorpay requires production, RAZORPAY_ENABLE_LIVE=true, and the Test Mode lock off.");
+  }
+  if (!new RegExp(`^rzp_${mode}_[A-Za-z0-9]+$`).test(env.RAZORPAY_KEY_ID)) {
+    throw new Error("RAZORPAY_KEY_ID does not match RAZORPAY_MODE.");
+  }
+  if (!/^acc_[A-Za-z0-9]+$/.test(env.RAZORPAY_ACCOUNT_ID)) {
+    throw new Error("RAZORPAY_ACCOUNT_ID must be the Razorpay merchant account ID.");
+  }
+  if (!/^[!-~]{12,}$/.test(env.RAZORPAY_KEY_SECRET) || /^your_|^replace/i.test(env.RAZORPAY_KEY_SECRET)) {
+    throw new Error("RAZORPAY_KEY_SECRET must be a valid provider API secret.");
+  }
+  if (!/^[!-~]{24,}$/.test(env.RAZORPAY_WEBHOOK_SECRET) ||
+      /^your_|^replace/i.test(env.RAZORPAY_WEBHOOK_SECRET) ||
+      [env.RAZORPAY_KEY_SECRET, env.JWT_SECRET].includes(env.RAZORPAY_WEBHOOK_SECRET)) {
+    throw new Error("RAZORPAY_WEBHOOK_SECRET must be a separate generated secret of at least 24 characters.");
   }
   const origin = configuredOrigin || "http://localhost:5173";
   let parsedOrigin;
@@ -51,6 +78,7 @@ export function readConfig(env = process.env) {
   if (!port) throw new Error("PORT must be greater than zero.");
   return {
     port, origin, production, firebaseAuthOrigin: `https://${authDomain.toLowerCase()}`,
+    payment: { mode, keyId: env.RAZORPAY_KEY_ID, accountId: env.RAZORPAY_ACCOUNT_ID, checkout, pilotUserId },
     proxyHops: integer(env.TRUST_PROXY_HOPS || "0", "TRUST_PROXY_HOPS", 10),
   };
 }

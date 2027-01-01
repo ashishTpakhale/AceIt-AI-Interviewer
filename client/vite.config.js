@@ -9,10 +9,8 @@ export default defineConfig(({ command, mode }) => {
 
   const env = loadEnv(mode, process.cwd(), 'VITE_');
   const projectId = env.VITE_FIREBASE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID || 'aceit-2d401';
-  const checkoutKey = env.VITE_RAZORPAY_KEY_ID || process.env.RAZORPAY_KEY_ID;
   const publicSettings = {
     VITE_FIREBASE_APIKEY: env.VITE_FIREBASE_APIKEY,
-    VITE_RAZORPAY_KEY_ID: checkoutKey,
   };
   const missing = Object.entries(publicSettings)
     .filter(([, value]) => !value?.trim() || /^your_.*_here$/.test(value))
@@ -21,19 +19,12 @@ export default defineConfig(({ command, mode }) => {
   if (process.env.FIREBASE_PROJECT_ID && projectId !== process.env.FIREBASE_PROJECT_ID) {
     throw new Error('The browser and server Firebase project IDs must match.');
   }
-  if (process.env.RAZORPAY_KEY_ID && checkoutKey !== process.env.RAZORPAY_KEY_ID) {
-    throw new Error('The browser and server Razorpay key IDs must match.');
-  }
-  if (process.env.RAZORPAY_TEST_MODE_ONLY === 'true' && !/^rzp_test_[A-Za-z0-9]+$/.test(checkoutKey)) {
-    throw new Error('The release requires a Razorpay Test Mode key ID.');
-  }
 
   return {
     ...config,
     define: {
       'import.meta.env.VITE_API_BASE_URL': JSON.stringify(''),
       'import.meta.env.VITE_FIREBASE_PROJECT_ID': JSON.stringify(projectId),
-      'import.meta.env.VITE_RAZORPAY_KEY_ID': JSON.stringify(checkoutKey),
     },
   };
 })
