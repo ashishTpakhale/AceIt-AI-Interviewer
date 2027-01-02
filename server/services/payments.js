@@ -40,11 +40,39 @@ export function assertOfferReservation(order) {
   }
 }
 
-export async function reserveOrder(userId, requestId, plan) {
+export function obsoleteQuote(order) {
+  return !plans.some(({ id, amount, currency, credits }) =>
+    order.planId === id && order.amountPaise === amount && order.currency === currency && order.credits === credits);
+}
+
+export function canReplaceQuote(order) {
+  return order.active && order.status === "created" && obsoleteQuote(order) && !order.pilot &&
+    !order.razorpayOrderId && !order.razorpayPaymentId && order.providerCreateStartedAt === null &&
+    (!order.provisioningUntil || order.provisioningUntil <= new Date());
+}
+
+export async function reserveOrder(userId, requestId, plan, { pilot = false } = {}) {
   const requested = await Payment.findOne({ userId, requestId });
   if (requested) {
     if (requested.planId !== plan.id) throw new HttpError(409, "This checkout already uses another plan.");
     return requested;
+  }
+  if (pilot) {
+    const previous = await Payment.findOne({ pilot: true });
+    if (previous) {
+      if (previous.userId.equals(userId) && previous.requestId === requestId && previous.planId === plan.id) return previous;
+      throw new HttpError(409, "The pilot order has already been reserved. Resume the original checkout.");
+    }
+  }
+  const active = await Payment.findOne({ userId, active: true });
+  if (active && canReplaceQuote(active)) {
+    await Payment.updateOne({
+      _id: active._id, active: true, status: "created", razorpayOrderId: null, razorpayPaymentId: null,
+      planId: active.planId, amountPaise: active.amountPaise, currency: active.currency, credits: active.credits,
+      pilot: { $ne: true },
+      providerCreateStartedAt: { $type: "null" },
+      $or: [{ provisioningUntil: null }, { provisioningUntil: { $lte: new Date() } }],
+    }, { $set: { active: false, status: "failed" }, $unset: { offerSlot: 1, provisioningUntil: 1 } });
   }
   let offerSlot;
   if (plan.id === offerPlanId) {
@@ -59,6 +87,7 @@ export async function reserveOrder(userId, requestId, plan) {
       { $setOnInsert: {
         userId, requestId, planId: plan.id, amountPaise: plan.amount, currency: plan.currency, credits: plan.credits,
         providerCreateStartedAt: null,
+        ...(pilot && { pilot: true }),
         ...(offerSlot != null && { offerSlot }),
       } },
       { upsert: true, returnDocument: "after" },
@@ -74,7 +103,7 @@ export async function reserveOrder(userId, requestId, plan) {
   }
 }
 
-export async function provisionOrder(payment, provider) {
+export async function provisionOrder(payment, provider, { recoveryOnly = false } = {}) {
   assertOfferReservation(payment);
   if (payment.razorpayOrderId || payment.status === "paid") return payment;
   const now = new Date();
@@ -96,7 +125,7 @@ export async function provisionOrder(payment, provider) {
     if (!Array.isArray(items) || items.length > 1) throw new HttpError(502, "Checkout requires reconciliation.");
     let order = items[0];
     if (!order) {
-      if (previouslyAttempted) {
+      if (previouslyAttempted || recoveryOnly) {
         throw new HttpError(409, "Razorpay has not located this checkout. Check again shortly or contact support.");
       }
       // Record the attempt before sending it. Razorpay can accept duplicate receipts.

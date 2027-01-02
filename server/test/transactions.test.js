@@ -140,9 +140,10 @@ describe("isolated replica set", { skip: !uri && "Set TEST_MONGODB_URL to a disp
 
   test("recovers a lost order response using the same receipt and rejects a competing checkout", async () => {
     const user = await newUser();
-    const order = await newOrder(user._id);
+    const currentOrder = () => reserveOrder(user._id, randomUUID(), plans[0]);
+    const order = await currentOrder();
     assert.equal(order.active, true);
-    await assert.rejects(newOrder(user._id), { status: 409 });
+    await assert.rejects(currentOrder(), { status: 409 });
     let remote;
     let creations = 0;
     let visible = false;
@@ -260,11 +261,9 @@ describe("isolated replica set", { skip: !uri && "Set TEST_MONGODB_URL to a disp
     assert.equal((await request("order", { planId: "basic", credits: 999 })).status, 400);
     assert.deepEqual((await (await request("plans")).json()).map(({ amount, credits }) => [amount, credits]),
       [[9900, 150], [49900, 650], [3900, 50]]);
-    const retry = await (await request("order", { planId: "basic" })).json();
-    assert.equal(retry.stage, "ready");
-    assert.equal(retry.amount, 10000);
-    assert.equal(retry.keyId, "rzp_test_Local123");
-    assert.equal(retry.id, order.razorpayOrderId);
+    const obsolete = await request("order", { planId: "basic" });
+    assert.equal(obsolete.status, 409);
+    assert.equal((await obsolete.json()).keyId, undefined);
 
     providerPayment = { ...providerPayment, status: "authorized" };
     assert.equal((await (await request("recover", recovery)).json()).stage, "awaiting_capture");
@@ -292,6 +291,53 @@ describe("isolated replica set", { skip: !uri && "Set TEST_MONGODB_URL to a disp
 
     const limited = await Promise.all(Array.from({ length: 12 }, () => request("recover", recovery)));
     assert(limited.some(({ status }) => status === 429));
+  });
+
+  test("replaces only obsolete quotes that never reached the provider", async () => {
+    const [owner, legacyOwner] = await Promise.all([newUser(), newUser()]);
+    const obsolete = await newOrder(owner._id);
+    const legacy = await Payment.create({
+      userId: legacyOwner._id, requestId: randomUUID(), planId: "basic",
+      amountPaise: 10000, currency: "INR", credits: 150, active: true,
+    });
+    const replacement = await reserveOrder(owner._id, randomUUID(), plans[0]);
+    assert.equal(replacement.amountPaise, 9900);
+    const retired = await Payment.findById(obsolete._id);
+    assert.equal(retired.active, false);
+    assert.equal(retired.amountPaise, 10000);
+    await assert.rejects(reserveOrder(legacyOwner._id, randomUUID(), plans[0]), { status: 409 });
+    assert.equal((await Payment.findById(legacy._id)).active, true);
+
+    const handler = paymentHandlers({
+      findOrders: async () => ({ items: [] }),
+      createOrder: async () => assert.fail("Legacy recovery must not create an order"),
+    });
+    await assert.rejects(handler.recoverOrder({
+      userId: legacyOwner.id, body: { requestId: legacy.requestId },
+    }, {}), { status: 409 });
+    assert.equal((await User.findById(legacyOwner._id)).credits, 100);
+  });
+
+  test("allows one idempotent pilot order without consuming the remaining public offer slots", async () => {
+    const [owner, other] = await Promise.all([newUser(), newUser()]);
+    const offer = plans.find(({ id }) => id === "offer");
+    const requestId = randomUUID();
+    const [first, replay] = await Promise.all([
+      reserveOrder(owner._id, requestId, offer, { pilot: true }),
+      reserveOrder(owner._id, requestId, offer, { pilot: true }),
+    ]);
+    assert.equal(first.id, replay.id);
+    assert.equal(first.pilot, true);
+    await assert.rejects(reserveOrder(other._id, randomUUID(), offer, { pilot: true }), { status: 409 });
+    first.razorpayOrderId = "order_Pilot";
+    await first.save();
+    await fulfillPayment(first, { ...captured(first), id: "pay_Pilot" });
+    assert.equal((await User.findById(owner._id)).credits, 150);
+    assert.equal((await reserveOrder(owner._id, requestId, offer, { pilot: true })).status, "paid");
+    await assert.rejects(reserveOrder(owner._id, randomUUID(), offer, { pilot: true }), { status: 409 });
+    const next = await reserveOrder(owner._id, randomUUID(), offer);
+    assert.equal(next.offerSlot, 2);
+    assert.equal(await offerRemaining(owner._id), 2);
   });
 
   test("rolls back payment state when the associated account is missing", async () => {

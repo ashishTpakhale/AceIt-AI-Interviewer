@@ -88,7 +88,12 @@ export default function Pricing() {
         const savedId = readSessionValue(requestKey)?.requestId;
         if (data.order || savedId) {
           return recover(data.order?.requestId || savedId, 5).catch((error) => {
-            if (!data.order && error.response?.status === 404) return;
+            if (!data.order && error.response?.status === 404) {
+              if (!controller.signal.aborted && readSessionValue(requestKey)?.requestId === savedId) {
+                writeSessionValue(requestKey, null);
+              }
+              return;
+            }
             reportError(error);
           });
         }

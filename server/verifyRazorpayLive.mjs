@@ -28,6 +28,9 @@ async function checkDatabase(payment) {
   });
   try {
     const db = client.db();
+    const expectedTarget = client.options.srvHost === "cluster0.dfbivwe.mongodb.net" && db.databaseName === "test";
+    console.log(`Live preflight: approved MongoDB host/database ${expectedTarget ? "matches" : "does not match"}.`);
+    if (!expectedTarget) return false;
     const hello = await db.command({ hello: 1 });
     const transactions = Boolean(hello.logicalSessionTimeoutMinutes != null &&
       (hello.setName || hello.msg === "isdbgrid"));

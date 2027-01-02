@@ -5,7 +5,7 @@ import { publicUser } from "../services/accounts.js";
 import { HttpError } from "../middlewares/errors.js";
 import { reconcileCapturedRefunds, reconcilePaymentReversal } from "../services/paymentReversals.js";
 import {
-  assertPaidProviderOrder, assertProviderOrder, checkoutOrder, fulfillPayment, offerRemaining,
+  assertPaidProviderOrder, assertProviderOrder, canReplaceQuote, checkoutOrder, fulfillPayment, obsoleteQuote, offerRemaining,
   paymentMatchesOrder, plans, provisionOrder, reserveOrder,
   validOrderId, validPaymentId, validRequestId, verifySignature,
 } from "../services/payments.js";
@@ -39,6 +39,11 @@ export function paymentHandlers(provider = razorpay, { accountId, keyId, mode, c
     if (checkout === "pilot" && (planId !== "offer" || amount !== 3900)) {
       throw new HttpError(403, "Only the ₹39 offer is available during the pilot.");
     }
+  }
+  function assertPayableQuote(order) {
+    if (obsoleteQuote(order)) throw new HttpError(409, "This checkout uses an obsolete price. Contact support to reconcile it.");
+    if (checkout === "pilot" && !order.pilot) throw new HttpError(409, "Resume the original pilot checkout.");
+    assertPilotPlan(order.planId, order.amountPaise);
   }
 
   async function response(order, { stage, user }) {
@@ -86,7 +91,7 @@ export function paymentHandlers(provider = razorpay, { accountId, keyId, mode, c
         Payment.findOne({ userId: req.userId, active: true }),
         offerRemaining(req.userId),
       ]);
-      res.json({ order: order ? checkoutOrder(order) : null, offerRemaining: remaining });
+      res.json({ order: order && !canReplaceQuote(order) ? checkoutOrder(order) : null, offerRemaining: remaining });
     },
     async recoverOrder(req, res) {
       const { requestId } = req.body || {};
@@ -94,16 +99,14 @@ export function paymentHandlers(provider = razorpay, { accountId, keyId, mode, c
         throw new HttpError(400, "A valid checkout request ID is required.");
       }
       let order = await Payment.findOne({ userId: req.userId, requestId });
-      if (!order) throw new HttpError(404, "Payment order not found.");
+      if (!order || canReplaceQuote(order)) throw new HttpError(404, "Payment order not found.");
       if (order.active && !order.razorpayOrderId && order.providerCreateStartedAt !== null) {
-        assertCheckoutAccess(req.userId);
-        assertPilotPlan(order.planId, order.amountPaise);
-        order = await provisionOrder(order, provider);
+        order = await provisionOrder(order, provider, { recoveryOnly: true });
       }
       const result = await recover(order);
       if (result.stage === "ready") {
         assertCheckoutAccess(req.userId);
-        assertPilotPlan(order.planId, order.amountPaise);
+        assertPayableQuote(order);
       }
       res.json(await response(order, result));
     },
@@ -116,10 +119,13 @@ export function paymentHandlers(provider = razorpay, { accountId, keyId, mode, c
         throw new HttpError(400, "A valid plan and checkout request ID are required.");
       }
       assertPilotPlan(plan.id, plan.amount);
-      const reservation = await reserveOrder(req.userId, requestId, plan);
-      assertPilotPlan(reservation.planId, reservation.amountPaise);
+      const reservation = await reserveOrder(req.userId, requestId, plan, { pilot: checkout === "pilot" });
+      if (reservation.status === "paid") return res.json(await response(reservation, await recover(reservation)));
+      if (!reservation.razorpayOrderId) assertPayableQuote(reservation);
       const order = await provisionOrder(reservation, provider);
-      res.json(await response(order, await recover(order)));
+      const result = await recover(order);
+      if (result.stage === "ready") assertPayableQuote(order);
+      res.json(await response(order, result));
     },
     async verifyPayment(req, res) {
       const { razorpay_order_id: orderId, razorpay_payment_id: paymentId, razorpay_signature: signature } = req.body || {};
